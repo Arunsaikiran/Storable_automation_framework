@@ -112,7 +112,7 @@ FOLDER = Path(__file__).resolve().parent / "master_files"
 # the YAML's source:). The layer is bronze_<engine>_<application> so a user can tell the application from the name. A new layer
 # is one line here, and its workbook is <layer>_master.xlsx in master_files/.
 LAYERS = {"bronze_postgres_edge": "postgres", "bronze_mssql_sitelink": "mssql", "bronze_mysql_crm": "mysql_crm",
-          "bronze_mysql_ess": "mysql_ess",
+          "bronze_mysql_ess": "mysql_ess", "bronze_mysql_marketplace": "mysql_marketplace",
           "bronze_newbook_common": "newbook_common", "bronze_newbook_corporation": "newbook_corporation",
           "bronze_newbook_instances": "newbook_instances", "bronze_newbook_login": "newbook_login"}
 # ponytail: one layer per engine key. A second application on the same engine gets its own RULES alias (as mysql_crm does).
@@ -141,6 +141,7 @@ OLD_HEADERS = {"historical filter to apply": "Historical Source Filter and Histo
                "exclude_columns": "source_exclude_columns and target_exclude_columns"}
 SCHEMA_SHEETS = {"mssql": "MSSQL schema mapping", "postgres": "Postgres schema mapping",
                  "mysql_crm": "MySQL schema mapping", "mysql_ess": "MySQL schema mapping",
+                 "mysql_marketplace": "MySQL schema mapping",
                  "newbook_common": "Newbook schema mapping", "newbook_corporation": "Newbook schema mapping",
                  "newbook_instances": "Newbook schema mapping", "newbook_login": "Newbook schema mapping"}
 MAPPING_HEADERS = ["source_data_type", "target_data_type"]          # required; precision_check and notes are optional

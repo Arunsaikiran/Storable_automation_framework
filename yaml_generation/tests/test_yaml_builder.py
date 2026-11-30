@@ -504,3 +504,48 @@ def test_a_postgres_bytea_is_written_as_upper_case_hex_like_snowflake_binary():
 
 def test_an_array_type_on_an_engine_without_the_rule_stays_plain_text():
     assert yb.kind_of("int[]", MS) == "other"
+
+
+# --- MySQL Marketplace rules (2026-11-30, docs/Data_Type_Mapping_Marketplace_2026-11-30.md) ----------------------------
+
+MP = RULES["mysql_marketplace"]
+MP_SPEC = yb.TableSpec("mysql_marketplace", "sparefoot", "accounts", "{env}_MARKETPLACE_BRONZE", "SPAREFOOT",
+                       source_database="sparefoot")
+
+
+def test_marketplace_zero_dates_print_as_null_like_fivetran():
+    assert yb.value_expression("`t`", "timestamp", MP) == "DATE_FORMAT(NULLIF(`t`, 0), '%Y-%m-%d %H:%i:%s.%f')"
+    assert yb.value_expression("`d`", "date", MP) == "DATE_FORMAT(NULLIF(`d`, 0), '%Y-%m-%d')"
+
+
+def test_marketplace_integers_drop_zerofill_and_other_engines_are_unchanged():
+    assert yb.value_expression("`postal_code`", "int", MP) == "(`postal_code` + 0)"
+    assert yb.value_expression("`id`", "int", RULES["mysql_ess"]) == "`id`"
+    assert yb.value_expression('"id"', "integer", PG) == '"id"'
+
+
+def test_marketplace_binary_is_hex_and_geometry_is_geojson_flattened():
+    assert yb.value_expression("`h`", "binary", MP) == "HEX(`h`)"
+    assert yb.value_expression("`g`", "geometry", MP) == "ST_AsGeoJSON(`g`)"
+    pairs = _pairs(("g", "geometry", "G", "VARIANT"), ("h", "binary", "H", "BINARY"))
+    assert yb.flattened_columns(pairs, MP) == {"g": "geometry"}
+    assert yb.plain_text_columns(pairs, MP) == []
+
+
+def test_marketplace_tinyint_follows_the_target_boolean_or_number():
+    pairs = _pairs(("account_id", "int", "ACCOUNT_ID", "NUMBER"), ("deleted", "tinyint", "DELETED", "BOOLEAN"),
+                   ("level", "tinyint", "LEVEL", "NUMBER"))
+    query = yb.build_data_entry(MP_SPEC, pairs, ["account_id"], yb.Filters())["sourcequery"]
+    assert "CASE WHEN `deleted` = 1 THEN 'TRUE' WHEN `deleted` = 0 THEN 'FALSE' ELSE NULL END" in query
+    assert "CAST((`level` + 0) AS CHAR)" in query          # landed as a number: compared as a number
+
+
+def test_boolean_follows_target_only_where_the_rules_ask_for_it():
+    assert yb.source_kind("tinyint", "BOOLEAN", MP, RULES["snowflake"]) == "boolean"
+    assert yb.source_kind("tinyint", "BOOLEAN", RULES["mysql_ess"], RULES["snowflake"]) is None
+    assert yb.source_kind("tinyint", None, MP, RULES["snowflake"]) is None          # column missing on the target
+
+
+def test_marketplace_schema_query_reports_tinyint_1_as_its_own_type():
+    assert "CASE WHEN COLUMN_TYPE LIKE 'tinyint(1)%' THEN 'tinyint(1)' ELSE DATA_TYPE END AS data_type" in MP["schema_query"]
+    assert "{" not in MP["schema_query"].replace("{schema}", "").replace("{table_name}", "")
