@@ -22,7 +22,8 @@ class Postgres(Database):
                 port=self.port,
                 # CHANGE: YAML generation. TCP keepalive, so a network device doesn't cut a long query.
                 keepalives=1,
-                keepalives_idle=60
+                keepalives_idle=60,
+                options="-c default_transaction_read_only=on"
             )
         return self._conn
 

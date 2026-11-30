@@ -25,6 +25,9 @@ What each key means
   trim, timestamp, date SQL templates; {c} is replaced by the column
   boolean_types, timestamp_types, date_types, text_types, large_text_types, integer_types
                         type names as this database reports them
+  integer, binary, geometry (with binary_types, geometry_types)
+                        optional SQL templates for those kinds; without one the value is cast as it is
+  boolean_follows_target an integer source column is compared as boolean where the target column is boolean (MySQL tinyint(1))
   refused_types         types that cannot be compared as text here. A data file for such a table is refused.
   schema_query          the catalogue query of the schema validation YAML (sourcequery / targetquery), today's text.
                         {schema} and {database} are filled from the table's filter workbook row (schema_query());
@@ -180,6 +183,57 @@ RULES = {
             "AND TABLE_NAME = '{table_name}'\n"
             "ORDER BY TABLE_NAME,ORDINAL_POSITION;"),
     },
+    # Marketplace (bronze_mysql_marketplace). The sparefoot database is its schema. Own block so it can differ from ESS later.
+    # Types checked on the server 2026-11-30; target side from Fivetran's MySQL mapping (docs/Data_Type_Mapping_Marketplace_2026-11-30.md).
+    "mysql_marketplace": {
+        "label": "MySQL Marketplace",
+        "has_primary_keys": True,
+        "two_part_names": True,
+        "quote": ("`", "`"),
+        "text_type": "CHAR",
+        "true": "1",
+        "false": "0",
+        "trim": "TRIM({c})",
+        # Zero dates (0000-00-00, allowed by the empty sql_mode) print as NULL: Fivetran loads them as NULL.
+        "timestamp": "DATE_FORMAT(NULLIF({c}, 0), '%Y-%m-%d %H:%i:%s.%f')",
+        "date": "DATE_FORMAT(NULLIF({c}, 0), '%Y-%m-%d')",
+        # + 0 drops ZEROFILL padding (geo_ip_locations.postal_code prints 00000 as text); unsigned values stay exact.
+        "integer": "({c} + 0)",
+        # tinyint(1) is compared as TRUE/FALSE where Fivetran landed it as BOOLEAN (only 0/1 values), as a number otherwise.
+        "boolean_follows_target": True,
+        "boolean_types": {"bit"},
+        "timestamp_types": {"datetime", "timestamp"},
+        "date_types": {"date"},
+        "text_types": {"varchar", "char", "enum", "set"},
+        "large_text_types": {"text", "tinytext", "mediumtext", "longtext"},
+        "integer_types": {"int", "bigint", "smallint", "mediumint", "tinyint"},
+        "json_types": {"json"},
+        # Snowflake prints BINARY as upper-case hex, as HEX() does.
+        "binary_types": {"binary", "varbinary"},
+        "binary": "HEX({c})",
+        # Fivetran lands spatial types as JSON (VARIANT): GeoJSON here, flattened on both sides like json.
+        "geometry_types": {"geometry", "point", "linestring", "polygon", "multipoint", "multilinestring", "multipolygon",
+                           "geometrycollection", "geomcollection"},
+        "geometry": "ST_AsGeoJSON({c})",
+        "refused_types": set(),
+        # MySQL's COLUMNS has no NUMERIC_PRECISION_RADIX. The validator does not read it, so NULL is selected in its place.
+        # tinyint(1) is reported as its own type, so the schema sheet can map it to boolean and tinyint to number.
+        "schema_query": (
+            "SELECT\n"
+            "TABLE_NAME AS table_name,\n"
+            "COLUMN_NAME AS column_name,\n"
+            "CASE WHEN COLUMN_TYPE LIKE 'tinyint(1)%' THEN 'tinyint(1)' ELSE DATA_TYPE END AS data_type,\n"
+            "CHARACTER_MAXIMUM_LENGTH AS character_maximum_length,\n"
+            "CHARACTER_OCTET_LENGTH AS character_octet_length,\n"
+            "NUMERIC_PRECISION AS numeric_precision,\n"
+            "NULL AS numeric_precision_radix,\n"
+            "NUMERIC_SCALE AS numeric_scale,\n"
+            "DATETIME_PRECISION AS datetime_precision\n"
+            "FROM INFORMATION_SCHEMA.COLUMNS\n"
+            "WHERE TABLE_SCHEMA = '{schema}'\n"
+            "AND TABLE_NAME = '{table_name}'\n"
+            "ORDER BY TABLE_NAME,ORDINAL_POSITION;"),
+    },
     "athena": {
         "label": "Athena",
         # Athena tables have no primary key. Name the key in the master workbook row (key_columns).
@@ -285,7 +339,7 @@ for _app in ("common", "corporation", "instances", "login"):
 # Snowflake sources (Fivetran-landed). A new Snowflake source gets its own key, a copy of the "newbook" block (fivetran_source,
 # catalogue_prefix), never "snowflake" itself: that block is the target's (no keys read, catalogue through the target database).
 # The target is not listed here: each workbook row names it (target_application), Snowflake or another engine (CRM: MySQL CRM).
-SOURCE_TYPES = ["postgres", "mssql", "athena", "redshift", "mysql_crm", "mysql_ess",
+SOURCE_TYPES = ["postgres", "mssql", "athena", "redshift", "mysql_crm", "mysql_ess", "mysql_marketplace",
                 "newbook_common", "newbook_corporation", "newbook_instances", "newbook_login"]
 
 # Lengths and precisions in a type name, e.g. "(10,2)" or "(3)".
@@ -298,7 +352,7 @@ def normalize_type(dtype) -> str:
 
 
 def kind_of(dtype, rules) -> str:
-    """One of: boolean, timestamp, date, text, large_text, integer, json, array, money, binary, other.
+    """One of: boolean, timestamp, date, text, large_text, integer, json, array, money, binary, geometry, other.
 
     'json' columns are cast to text as they are, and the validator flattens them (json_columns in the YAML).
     'other' columns have no format rule. They are cast to text as they are, and the header warns about them.
@@ -322,8 +376,10 @@ def kind_of(dtype, rules) -> str:
         return "array"
     if t in rules.get("money_types", set()):   # CHANGE: only SQL Server defines money_types
         return "money"
-    if t in rules.get("binary_types", set()):   # only PostgreSQL defines binary_types
+    if t in rules.get("binary_types", set()):   # PostgreSQL and MySQL Marketplace define binary_types
         return "binary"
+    if t in rules.get("geometry_types", set()):   # only MySQL Marketplace: GeoJSON, flattened like json
+        return "geometry"
     return "other"
 
 

@@ -293,12 +293,12 @@ def key_expression(key_columns) -> str:
     return ",".join(alias_for(normalize_name(column)) for column in key_columns)
 
 
-def value_expression(column_sql: str, data_type: str, rules: dict) -> str:
+def value_expression(column_sql: str, data_type: str, rules: dict, kind=None) -> str:
     """The SQL expression for one value, before the cast to text. column_sql is already quoted.
 
-    Columns without a rule are returned as they are, and the header lists them.
+    Columns without a rule are returned as they are, and the header lists them. kind overrides the kind of data_type.
     """
-    kind = kind_of(data_type, rules)
+    kind = kind or kind_of(data_type, rules)
     if kind == "boolean":
         return (f"CASE WHEN {column_sql} = {rules['true']} THEN 'TRUE' "
                 f"WHEN {column_sql} = {rules['false']} THEN 'FALSE' ELSE NULL END")
@@ -314,6 +314,10 @@ def value_expression(column_sql: str, data_type: str, rules: dict) -> str:
         return rules["array_json"].format(c=column_sql)
     if kind == "binary":
         return rules["binary"].format(c=column_sql)
+    if kind == "geometry":
+        return rules["geometry"].format(c=column_sql)
+    if kind == "integer" and "integer" in rules:   # only MySQL Marketplace (zerofill)
+        return rules["integer"].format(c=column_sql)
     if kind == "large_text":
         # A large-text column cannot go into TRIM() directly on SQL Server. Trim the cast value instead,
         # so the value is trimmed the same way as a normal text column on the other side.
@@ -321,9 +325,9 @@ def value_expression(column_sql: str, data_type: str, rules: dict) -> str:
     return column_sql
 
 
-def normalized_item(column: str, alias: str, data_type: str, rules: dict, lower=False) -> str:
+def normalized_item(column: str, alias: str, data_type: str, rules: dict, lower=False, kind=None) -> str:
     """One SELECT item: COALESCE(CAST(<value> AS <text type>), '<<NULL>>') AS <alias>. lower wraps the text in LOWER()."""
-    expr = f"CAST({value_expression(quote(column, rules), data_type, rules)} AS {rules['text_type']})"
+    expr = f"CAST({value_expression(quote(column, rules), data_type, rules, kind)} AS {rules['text_type']})"
     return f"COALESCE({f'LOWER({expr})' if lower else expr}, '{NULL_TOKEN}') AS {quote(alias, rules)}"
 
 
@@ -375,19 +379,31 @@ def target_ref(spec: TableSpec) -> str:
     return target_name(spec.target_database, spec.target_schema, spec.target_table, spec.target_type)
 
 
-def side_item(column, alias: str, data_type, rules: dict, missing_token: str, lower=False) -> str:
+def side_item(column, alias: str, data_type, rules: dict, missing_token: str, lower=False, kind=None) -> str:
     """One SELECT item for one side. A column this side does not have gets the token, so its rows differ from the other side."""
     if column is None:
         return f"CAST('{missing_token}' AS {rules['text_type']}) AS {quote(alias, rules)}"
-    return normalized_item(column, alias, data_type, rules, lower)
+    return normalized_item(column, alias, data_type, rules, lower, kind)
+
+
+def source_kind(source_type, target_type, source_rules: dict, target_rules: dict):
+    """'boolean' for an integer source column whose target is boolean, when the source rules ask for it; else None.
+
+    MySQL tinyint(1): Fivetran lands it as BOOLEAN only when it holds just 0 and 1, otherwise as a number.
+    """
+    if (source_rules.get("boolean_follows_target") and target_type and kind_of(source_type, source_rules) == "integer"
+            and kind_of(target_type, target_rules) == "boolean"):
+        return "boolean"
+    return None
 
 
 def flattened_columns(pairs, source_rules: dict) -> dict:
-    """alias -> source type, for the columns compared as flattened JSON (jsonb, json, hstore, arrays), on both sides.
+    """alias -> source type, for the columns compared as flattened JSON (jsonb, json, hstore, arrays, GeoJSON), on both sides.
 
     The validator flattens them with utils/json_normalize.py, so keys and spacing do not decide the comparison.
     """
-    return {alias_for(n): s_type for s, s_type, t, _, n in pairs if s and t and kind_of(s_type, source_rules) in ("json", "array")}
+    return {alias_for(n): s_type for s, s_type, t, _, n in pairs
+            if s and t and kind_of(s_type, source_rules) in ("json", "array", "geometry")}
 
 
 def build_data_entry(spec: TableSpec, pairs, key_columns, filters: Filters, case_insensitive=()) -> dict:
@@ -399,8 +415,9 @@ def build_data_entry(spec: TableSpec, pairs, key_columns, filters: Filters, case
     source_rules = RULES[spec.source_type]
     snow = RULES[spec.target_type]
     key = key_expression(key_columns)
-    source_items = [side_item(s, alias_for(n), s_type, source_rules, MISSING_IN_SOURCE, n in case_insensitive)
-                    for s, s_type, _, _, n in pairs]
+    source_items = [side_item(s, alias_for(n), s_type, source_rules, MISSING_IN_SOURCE, n in case_insensitive,
+                              source_kind(s_type, t_type, source_rules, snow))
+                    for s, s_type, _, t_type, n in pairs]
     target_items = [side_item(t, alias_for(n), t_type, snow, MISSING_IN_TARGET, n in case_insensitive)
                     for _, _, t, t_type, n in pairs]
     entry = {

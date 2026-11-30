@@ -5,8 +5,7 @@ from db.mssqlserver import Mssqlserver
 from db.athena import Athena
 from db.snowflake import Snowflake
 from db.redshift import Redshift
-from db.mysql import Mysql  # CHANGE: YAML generation. MySQL connector for --layer_type bronze_mysql_<application> (bronze_mysql_crm)
-
+from db.mysql import Mysql  
 #Reading creds yaml
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -46,11 +45,10 @@ def get_database(db_type,BASE_DIR,env):
         athena_output = athena['athena_output']
         db = Athena(PROFILE=profile,AWS_REGION=aws_region,ATHENA_DB=athena_db,ATHENA_OUTPUT=athena_output)
 
-    # CHANGE: YAML generation (17/11/2026). The 'newbook' branch (creds block newbook:, for the removed bronze_newbook layer) was
     # CHANGE: YAML generation. The Newbook layers (newbook_common, _corporation, _instances, _login) read Newbook's bronze
     # tables in the same Snowflake account as the target, so they reuse the cached 'snowflake' connection: no creds block
     # of their own and one SSO login. Returned here, not cached again, so close_all_databases() closes it once.
-    elif db_type.startswith("newbook_"):
+    elif db_type in ("newbook_common", "newbook_corporation", "newbook_instances", "newbook_login"):
         return get_database("snowflake", BASE_DIR, env)
 
     elif db_type == "snowflake":
@@ -75,8 +73,8 @@ def get_database(db_type,BASE_DIR,env):
 
     # CHANGE: YAML generation. One MySQL creds block per application, named as its layer key (mysql_crm; mysql_ess later is added
     # to this tuple): host, port, database, user, password (creds/example.yaml lists them).
-    # CHANGE: YAML generation (17/11/2026). mysql_ess (ESS, --layer_type bronze_mysql_ess) added.
-    elif db_type in ("mysql_crm", "mysql_ess"):
+    # CHANGE: YAML generation. mysql_marketplace (Marketplace, --layer_type bronze_mysql_marketplace) added.
+    elif db_type in ("mysql_crm", "mysql_ess", "mysql_marketplace"):
         mysql = file[db_type]
         db = Mysql(host=mysql['host'], port=mysql['port'], database=mysql['database'], user=mysql['user'], password=mysql['password'])
 

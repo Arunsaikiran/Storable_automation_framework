@@ -23,6 +23,7 @@ class Mysql(Database):
                 user=self.user,
                 password=self.password,
                 charset="utf8mb4",
+                init_command="SET SESSION TRANSACTION READ ONLY",
             )
         return self._conn
 
