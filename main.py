@@ -30,6 +30,18 @@ def main():
     tables = args.tables
     environment = args.environment[0]
     run_type = args.run_type
+    # CHANGE: YAML generation (23/11/2026). Shared YAML on S3 (utils/s3_yaml_store.py): newer YAML is downloaded into config/
+    # before any path is read. Only when creds/<environment>.yaml has an 's3:' block; without it the run is as before. If S3
+    # can't be read the run stops (exit 1), so nothing is validated from an old local copy.
+    # CHANGE: S3 storage (01/12/2026). Moved up from below the table lookup: it also downloads the master workbooks, which
+    # workbook_spelling() reads next.
+    from utils.s3_yaml_store import pull as s3_pull, push as s3_push, upload_run as s3_upload_run
+    try:
+        s3_pull(BASE_DIR, environment, logger)
+    except Exception:
+        logger.error("S3 storage: download failed, so nothing was validated", exc_info=True)
+        sys.exit(1)
+
     # CHANGE: YAML generation. A table name is matched to the layer's filter workbook without regard to case (--tables addresses
     # becomes the workbook's Addresses), so the generator, every validator and the reports use the workbook's spelling. A name
     # not in the workbook is kept as typed, and the generation step reports it.
@@ -40,16 +52,6 @@ def main():
         if not tables:
             logger.error("--tables all: no row has active = yes in the master workbook, so nothing was run")
             sys.exit(1)
-
-    # CHANGE: YAML generation (23/11/2026). Shared YAML on S3 (utils/s3_yaml_store.py): newer YAML is downloaded into config/
-    # before any path is read. Only when creds/<environment>.yaml has an 's3:' block; without it the run is as before. If S3
-    # can't be read the run stops (exit 1), so nothing is validated from an old local copy.
-    from utils.s3_yaml_store import pull as s3_pull, push as s3_push
-    try:
-        s3_pull(BASE_DIR, environment, logger)
-    except Exception:
-        logger.error("S3 YAML storage: download failed, so nothing was validated", exc_info=True)
-        sys.exit(1)
 
     if run_type == "historical":
         config_path = os.path.join(base_config_path,"historical")
@@ -240,7 +242,7 @@ def main():
     try:
         s3_push(BASE_DIR, environment, logger)
     except Exception:
-        logger.error("S3 YAML storage: upload failed, the YAML is only local", exc_info=True)
+        logger.error("S3 storage: upload failed, the YAML and master workbooks are only local", exc_info=True)
         system_error = True
 
     DataContext = data_context()
@@ -308,8 +310,28 @@ def main():
         logger.info("Failure counts is greater than zero")
     else:
         exit_code = 0
-    #log failure reason for 2 
+    #log failure reason for 2
     logger.info("Exit code: %s", exit_code)
+    # CHANGE: S3 storage (01/12/2026). Uploads the run folder, the YAML and workbook it read, and run_manifest.json, when
+    # the s3 block has output_prefix. An upload failure keeps the local copy and the run exits 1.
+    used = {"yaml_used/" + os.path.relpath(path, config_path).replace(os.sep, "/"): path
+            for paths in configpaths.values() for path in paths if os.path.exists(path)}
+    if masterfilepath.get(layer[0]) and os.path.exists(masterfilepath[layer[0]]):
+        used["master_used/" + os.path.basename(masterfilepath[layer[0]])] = masterfilepath[layer[0]]
+    import getpass, subprocess
+    try:
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=BASE_DIR, capture_output=True, text=True).stdout.strip()
+    except OSError:
+        commit = None
+    try:
+        s3_upload_run(BASE_DIR, environment, logger, logpath, used, {
+            "run_id": run_id, "environment": environment, "layer": layer[0], "run_type": run_type, "tables": tables,
+            "validations": validation_dirs, "started_at": start_time.isoformat(timespec="seconds"),
+            "finished_at": end_time.isoformat(timespec="seconds"), "exit_code": exit_code, "failures": m_d,
+            "git_commit": commit or None, "run_by": getpass.getuser()})
+    except Exception:
+        logger.error("S3 storage: run upload failed, the results are only in %s", logpath, exc_info=True)
+        exit_code = 1
     sys.exit(exit_code)
 
 if __name__ == "__main__":
