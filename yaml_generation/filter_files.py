@@ -34,6 +34,9 @@ lower case, with a trailing dot ignored. One row per table:
   target_exclude_columns         target columns left out, e.g. the _fivetran_* columns on a Snowflake target (optional)
   case_insensitive_columns       columns compared in lower case on both sides, e.g. uuid, comma separated (optional)
   active                         yes: the table is in --tables all. Anything else leaves it out of 'all' (a named table still runs)
+  fivetran_sync_mode             the table's Fivetran sync mode, which sets the Snowflake row rule (also in sub-selects):
+                                 history: _FIVETRAN_ACTIVE = TRUE; soft delete: _FIVETRAN_DELETED = FALSE; live: none.
+                                 Blank or missing: history, as before. CHANGE: YAML generation (02/12/2026).
 CHANGE: YAML generation (25/11/2026). Filters, incremental, key and exclude columns are per side; active picks --tables all.
 A workbook with an old header (Historical Filter to apply, incremental_column, key_columns) is refused.
 Both sides are written database.schema.table: "fms"."public"."units" and {env}_EDGE_BRONZE."STOREDGE_FMS_PUBLIC"."UNITS".
@@ -134,6 +137,9 @@ INCREMENTAL_HEADERS = ("source_incremental_column", "target_incremental_column")
 KEY_HEADERS = ("source_key_columns", "target_key_columns")
 EXCLUDE_HEADERS = ("source_exclude_columns", "target_exclude_columns")
 CASE_HEADER, ACTIVE_HEADER = "case_insensitive_columns", "active"
+# CHANGE: YAML generation (02/12/2026). Fivetran sync mode -> the Snowflake target's row rule. Blank is history, as before.
+SYNC_MODE_HEADER = "fivetran_sync_mode"
+SYNC_MODE_FILTERS = {"history": FIVETRAN_FILTER, "soft delete": "_FIVETRAN_DELETED = FALSE", "live": None}
 OLD_HEADERS = {"historical filter to apply": "Historical Source Filter and Historical Target Filter",
                "incremental filters to apply": "Incremental Source Filter and Incremental Target Filter",
                "incremental_column": "source_incremental_column and target_incremental_column",
@@ -169,6 +175,7 @@ class TableRule:
     source_exclude: set = field(default_factory=set)
     target_exclude: set = field(default_factory=set)
     case_insensitive: set = field(default_factory=set)   # normalised names compared in lower case on both sides
+    target_active: str = FIVETRAN_FILTER   # the fivetran_sync_mode rule on a Snowflake target (None: live mode)
 
 
 @dataclass
@@ -223,10 +230,10 @@ class _Plan:
 
 @dataclass
 class _Side:
-    """How one side writes its tables. active is added inside every sub-select on that side."""
+    """How one side writes its tables. active(table) is added inside the sub-select on that table."""
 
     ref: object                  # function: table name -> the name written after FROM / IN (SELECT ... FROM ...)
-    active: str = None
+    active: object = lambda table: None   # function: table name -> its Fivetran rule, or None
 
 
 def _outside_quotes(text, change):
@@ -331,8 +338,8 @@ def _where(plan: _Plan, alias: str, side: _Side) -> list:
     parts = list(plan.own[alias])
     for column, parent, key in plan.joins.get(alias, []):
         inner = _where(plan, parent, side)
-        if side.active:
-            inner.append(side.active)
+        if side.active(plan.tables[parent]):
+            inner.append(side.active(plan.tables[parent]))
         sub = f"SELECT {key} FROM {side.ref(plan.tables[parent])}"
         if inner:
             sub += " WHERE " + " AND ".join(inner)
@@ -340,7 +347,8 @@ def _where(plan: _Plan, alias: str, side: _Side) -> list:
     return parts
 
 
-def convert(statement, source_type, source_schema, target_database, target_schema, source_database=None, target_type="snowflake"):
+def convert(statement, source_type, source_schema, target_database, target_schema, source_database=None, target_type="snowflake",
+            target_modes=None):
     """(source_where, target_where) for one count statement. A side is None when the statement adds no condition.
 
     Raises Refused when the statement is not read. Tables without a schema are read in source_database.source_schema
@@ -350,12 +358,14 @@ def convert(statement, source_type, source_schema, target_database, target_schem
     pg = RULES[source_type]
     # CHANGE: YAML generation (17/11/2026). A Fivetran source (Newbook) keeps only active rows in its sub-selects too.
     source = _Side(ref=lambda table: source_name(source_database, source_schema, table, pg),
-                   active=FIVETRAN_FILTER if pg.get("fivetran_source") else None)
+                   active=lambda table: FIVETRAN_FILTER if pg.get("fivetran_source") else None)
     # Snowflake keeps history rows, so a sub-select reads only the active ones (the rule the generator uses for the base table).
     # ponytail: no check that the join and condition columns exist. A wrong column fails at the count with a SQL error.
     # CHANGE: YAML generation. Another target (target_type) is written as its own engine writes it, with no Fivetran rule.
     target = _Side(ref=lambda table: target_name(target_database, target_schema, table, target_type),
-                   active=FIVETRAN_FILTER if target_type == "snowflake" else None)
+                   # CHANGE: YAML generation (02/12/2026). Each joined table's own fivetran_sync_mode (target_modes:
+                   # {table: rule}); a table with no row is history.
+                   active=lambda table: (target_modes or {}).get(table.lower(), FIVETRAN_FILTER) if target_type == "snowflake" else None)
     return _join(_where(plan, plan.base, source)), _join(_where(plan, plan.base, target))
 
 
@@ -483,10 +493,13 @@ def read(source_type, run_type, folder=None, log=None) -> dict:
             raise ValueError(f"{label}: source_key_columns and target_key_columns name different columns; columns are "
                              f"paired by name, so both must name the same key")
         source_exclude, target_exclude = (set(names(cell(position.get(header)))) for header in EXCLUDE_HEADERS)
+        mode = re.sub(r"[\s_-]+", " ", cell(position.get(SYNC_MODE_HEADER)).lower()).removesuffix(" mode") or "history"
+        if mode not in SYNC_MODE_FILTERS:
+            raise ValueError(f"{label}: fivetran_sync_mode {mode!r} is not one of history, soft delete, live")
         found[table] = Row(table, location, *statements, label,
                            *(cell(position.get(header)) for header in INCREMENTAL_HEADERS), target_table,
                            TableRule(source_key or target_key or None, source_exclude, target_exclude,
-                                     set(names(cell(position.get(CASE_HEADER))))),
+                                     set(names(cell(position.get(CASE_HEADER)))), SYNC_MODE_FILTERS[mode]),
                            cell(position.get(ACTIVE_HEADER)).lower() == "yes")
     log.info("Filter workbook %s: %d table(s) for %s", name, len(found), label_of)
     return found
@@ -561,7 +574,7 @@ def spelled(tables, rows) -> list:
     return [names.get(str(table).lower(), table) for table in tables]
 
 
-def _side(text, row, side):
+def _side(text, row, side, modes=None):
     """The condition one filter cell gives its own side (0 source, 1 target), or None. Raises ValueError (Refused) with the reason."""
     if not text.strip() or text.strip().lower() == "compare full":
         return None
@@ -573,7 +586,7 @@ def _side(text, row, side):
         raise Refused(f"the {('source', 'target')[side]} filter is about "
                       f"'{statement_table.group(1) if statement_table else '?'}', not '{row.table}'")
     condition = convert(statement, where.source_type, where.source_schema, where.target_database, where.target_schema,
-                        where.source_database, where.target_type)[side]
+                        where.source_database, where.target_type, modes)[side]
     return check_filter(condition, row.label, placeholders=bool(side))
 
 
@@ -582,10 +595,12 @@ def filters(rows: dict, log=None) -> dict:
     CHANGE: YAML generation. A refused cell maps the table to its Refused error, so the table FAILS."""
     log = log or logging.getLogger(__name__)
     found = {}
+    # CHANGE: YAML generation (02/12/2026). Every row's sync-mode rule, by source and target name, for the join sub-selects.
+    modes = {name.lower(): row.rule.target_active for row in rows.values() for name in (row.table, row.target_table or row.table)}
     for table, row in rows.items():
         try:
-            source_where = _side(row.source_statement, row, 0)
-            target_where = _side(row.target_statement, row, 1)
+            source_where = _side(row.source_statement, row, 0, modes)
+            target_where = _side(row.target_statement, row, 1, modes)
         except ValueError as exc:
             log.error("Filter refused, so the table FAILS: %s: %s", row.label, exc)
             found[table] = exc

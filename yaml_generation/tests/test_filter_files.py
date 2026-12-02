@@ -252,6 +252,22 @@ def test_active_is_yes_in_any_case_and_blank_or_missing_is_not_active(tmp_path):
     assert ff.read("postgres", "historical", folder=tmp_path, log=LOG)["units"].active is False
 
 
+def test_each_join_sub_select_uses_the_joined_tables_own_sync_mode_and_a_table_with_no_row_is_history(tmp_path):
+    cell = "events j\njoin facilities f on j.facility_id=f.id\nwhere f.company_id in (137)"
+    rows = [["events", None, None, cell, cell, *EDGE, "History Mode"], ["facilities", None, None, None, None, *EDGE, "Soft_Delete"],
+            ["notes", None, None, *[cell.replace("events", "notes").replace("facilities", "tenants")] * 2, *EDGE, "live"]]
+    _workbook(tmp_path / "bronze_postgres_edge_master.xlsx", {"s": [[*HEADER, "fivetran_sync_mode"], *rows]})
+    read = ff.read("postgres", "historical", folder=tmp_path, log=LOG)
+    assert [read[t].rule.target_active for t in ("events", "facilities", "notes")] == [
+        "_FIVETRAN_ACTIVE = TRUE", "_FIVETRAN_DELETED = FALSE", None]
+    found = ff.filters(read, log=LOG)
+    assert '"FACILITIES" WHERE company_id in (137) AND _FIVETRAN_DELETED = FALSE)' in found["events"][1]
+    assert '"TENANTS" WHERE company_id in (137) AND _FIVETRAN_ACTIVE = TRUE)' in found["notes"][1]
+    _workbook(tmp_path / "bronze_postgres_edge_master.xlsx", {"s": [[*HEADER, "fivetran_sync_mode"], [*rows[0][:-1], "append"]]})
+    with pytest.raises(ValueError, match="fivetran_sync_mode"):
+        ff.read("postgres", "historical", folder=tmp_path, log=LOG)
+
+
 def test_case_insensitive_columns_are_read_from_the_row(tmp_path):
     _workbook(tmp_path / "bronze_postgres_edge_master.xlsx", {"s": [
         ["Target Table Name", *ff.LOCATION_HEADERS, "Case_Insensitive_Columns"], ["units", *EDGE, "UUID, Ref Code"]]})

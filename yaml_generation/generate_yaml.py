@@ -180,7 +180,8 @@ def generate(args, source_db, target_db, config_dir, table_rules, log, stamp, fi
             continue
         file_source, file_target = file_entry
         filters = Filters(source_where=file_source, target_where=file_target,
-                          target_active=FIVETRAN_FILTER if target_type == "snowflake" else None,
+                          # CHANGE: YAML generation (02/12/2026). The rule follows the master's fivetran_sync_mode.
+                          target_active=rule.target_active if target_type == "snowflake" else None,
                           # CHANGE: YAML generation . A Fivetran source (Newbook) keeps only its active rows too.
                           source_active=FIVETRAN_FILTER if source.get("fivetran_source") else None)
         if file_filters is not None and table not in file_filters:
@@ -209,6 +210,16 @@ def generate(args, source_db, target_db, config_dir, table_rules, log, stamp, fi
                 reason = (f"not in {target_label} {args.target_database}.{spec.target_schema}, or not visible to this role "
                           f"(it needs read access)")
                 results.append((table, "table", "FAILED", f"{reason}; nothing was changed"))
+                continue
+            # CHANGE: YAML generation (02/12/2026). The sync mode's column must exist, or every query fails on "invalid identifier".
+            lacking = [f"{rule_text.split()[0]} on the {side}" for rule_text, columns, side in
+                       ((filters.source_active, source_columns, "source"), (filters.target_active, target_columns, target_label))
+                       if rule_text and rule_text.split()[0] not in {str(name).upper() for name, _ in columns}]
+            if lacking:
+                reason = (f"no {', '.join(lacking)}: set fivetran_sync_mode in its row of {filter_files.WORKBOOKS[args.source_type]} "
+                          f"(history: _FIVETRAN_ACTIVE, soft delete: _FIVETRAN_DELETED, live: neither); nothing was changed")
+                log.error("%s: %s", table, reason)
+                results.append((table, "table", "FAILED", reason))
                 continue
 
             rec = reconcile(source_columns, target_columns, rule.source_exclude, rule.target_exclude, source)

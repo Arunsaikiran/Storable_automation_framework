@@ -57,11 +57,11 @@ def snowflake_target():
                                            ("_FIVETRAN_SYNCED", "TIMESTAMP_NTZ"), ("_FIVETRAN_ACTIVE", "BOOLEAN")],
         ("STOREDGE_FMS_PUBLIC", "NOTES"): [("ID", "NUMBER"), ("BODY", "TEXT"), ("UPDATED_AT", "TIMESTAMP_NTZ"),
                                            ("_FIVETRAN_SYNCED", "TIMESTAMP_NTZ"), ("_FIVETRAN_ACTIVE", "BOOLEAN")],
-        ("STOREDGE_FMS_PUBLIC", "LOOKUP"): [("CODE", "TEXT"), ("LABEL", "TEXT")],
+        ("STOREDGE_FMS_PUBLIC", "LOOKUP"): [("CODE", "TEXT"), ("LABEL", "TEXT"), ("_FIVETRAN_ACTIVE", "BOOLEAN")],
         ("AWSDEV_DEVT5000_DBO", "UNITS"): [("UNITID", "NUMBER"), ("UNITNAME", "TEXT"), ("DUPDATED", "TIMESTAMP_NTZ"),
                                            ("UTS", "BINARY"), ("DCWIDTH", "NUMBER"), ("_FIVETRAN_ACTIVE", "BOOLEAN")],
-        ("AWSDEV_DEVT5000_DBO", "ADDRESSES"): [("ADDRID", "NUMBER"), ("STREET", "TEXT")],
-        ("AWSDEV_DEVT5000_DBO", "LOOKUP"): [("CODE", "TEXT"), ("LABEL", "TEXT")],
+        ("AWSDEV_DEVT5000_DBO", "ADDRESSES"): [("ADDRID", "NUMBER"), ("STREET", "TEXT"), ("_FIVETRAN_ACTIVE", "BOOLEAN")],
+        ("AWSDEV_DEVT5000_DBO", "LOOKUP"): [("CODE", "TEXT"), ("LABEL", "TEXT"), ("_FIVETRAN_ACTIVE", "BOOLEAN")],
     })
 
 

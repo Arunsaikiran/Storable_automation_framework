@@ -39,8 +39,9 @@ SOURCE_TABLES = {
 TARGET_TABLES = {
     ("EDGE", "UNITS"): [("ID", "NUMBER"), ("UNIT_NAME", "TEXT"), ("CREATED_AT", "TIMESTAMP_NTZ"),
                         ("UPDATED_AT", "TIMESTAMP_NTZ"), ("_FIVETRAN_SYNCED", "TIMESTAMP_NTZ"), ("_FIVETRAN_ACTIVE", "BOOLEAN")],
-    ("EDGE", "NOTES"): [("ID", "NUMBER"), ("BODY", "TEXT"), ("UPDATED_AT", "TIMESTAMP_NTZ"), ("_FIVETRAN_SYNCED", "TIMESTAMP_NTZ")],
-    ("EDGE", "LOOKUP"): [("CODE", "TEXT"), ("LABEL", "TEXT")],
+    ("EDGE", "NOTES"): [("ID", "NUMBER"), ("BODY", "TEXT"), ("UPDATED_AT", "TIMESTAMP_NTZ"), ("_FIVETRAN_SYNCED", "TIMESTAMP_NTZ"),
+                        ("_FIVETRAN_ACTIVE", "BOOLEAN")],
+    ("EDGE", "LOOKUP"): [("CODE", "TEXT"), ("LABEL", "TEXT"), ("_FIVETRAN_ACTIVE", "BOOLEAN")],
 }
 PRIMARY_KEYS = {("edge", "units"): ["id"], ("edge", "notes"): ["id"]}
 

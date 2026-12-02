@@ -381,7 +381,7 @@ def test_two_applications_on_one_engine_are_generated_each_at_its_own_location(r
     """Edge and Payments are both PostgreSQL. One run reads each table from its own row's schema and Snowflake database."""
     run_env.dbs["source"].tables[("payments", "charges")] = [("id", "integer"), ("amount", "integer")]
     run_env.dbs["source"].primary_keys[("payments", "charges")] = ["id"]
-    run_env.dbs["target"].tables[("PAYMENTS", "CHARGES")] = [("ID", "NUMBER"), ("AMOUNT", "NUMBER")]
+    run_env.dbs["target"].tables[("PAYMENTS", "CHARGES")] = [("ID", "NUMBER"), ("AMOUNT", "NUMBER"), ("_FIVETRAN_ACTIVE", "BOOLEAN")]
     write_filter_workbook(workbook_folder / "bronze_postgres_edge_master.xlsx",
                           [["units"], ["charges", None, None, "Payments", "fms", "payments", "Snowflake",
                                        "{env}_PAYMENTS_BRONZE", "PAYMENTS"]])
@@ -677,7 +677,7 @@ def test_a_blank_incremental_column_does_not_matter_on_a_historical_run(tmp_path
 
 DOCS_SOURCE = {("edge", "docs"): [("id", "integer"), ("meta", "jsonb"), ("tags", "hstore"),
                                   ("updated_at", "timestamp without time zone")]}
-DOCS_TARGET = {("EDGE", "DOCS"): [("ID", "NUMBER"), ("META", "VARIANT"), ("TAGS", "TEXT"), ("UPDATED_AT", "TIMESTAMP_NTZ")]}
+DOCS_TARGET = {("EDGE", "DOCS"): [("ID", "NUMBER"), ("META", "VARIANT"), ("TAGS", "TEXT"), ("UPDATED_AT", "TIMESTAMP_NTZ"), ("_FIVETRAN_ACTIVE", "BOOLEAN")]}
 
 
 def test_jsonb_and_hstore_columns_are_listed_for_the_validator_and_selected_as_text(tmp_path):
@@ -790,7 +790,7 @@ def test_the_mapping_sheet_is_not_read_without_schema_validation(run_env, workbo
 def test_a_table_at_a_second_location_fails_its_schema_and_keeps_its_data(run_env, workbook_folder):
     run_env.dbs["source"].tables[("payments", "charges")] = [("id", "integer")]
     run_env.dbs["source"].primary_keys[("payments", "charges")] = ["id"]
-    run_env.dbs["target"].tables[("PAYMENTS", "CHARGES")] = [("ID", "NUMBER")]
+    run_env.dbs["target"].tables[("PAYMENTS", "CHARGES")] = [("ID", "NUMBER"), ("_FIVETRAN_ACTIVE", "BOOLEAN")]
     write_filter_workbook(workbook_folder / "bronze_postgres_edge_master.xlsx",
                           [["units"], ["charges", None, None, "Payments", "fms", "payments", "Snowflake",
                                        "{env}_PAYMENTS_BRONZE", "PAYMENTS"]])
@@ -897,3 +897,13 @@ def test_report_failures_writes_each_failed_kind_to_its_validation_report(tmp_pa
     assert list(count["source_table_name"]) == ["ghost"]
     data = pd.read_excel(tmp_path / "data_validation" / "data_validation_result_summary.xlsx", sheet_name="summary")
     assert list(data["source_table_name"]) == ["ghost"], "a ready table gets no row; a table-level FAILED goes to every report"
+
+
+def test_a_sync_mode_whose_column_is_missing_on_snowflake_fails_the_table(tmp_path):
+    soft, live = (TableRule(target_exclude=set(FIVETRAN), target_active=rule) for rule in ("_FIVETRAN_DELETED = FALSE", None))
+    target = FakeDB({key: [c for c in columns if c[0] != "_FIVETRAN_DELETED"] for key, columns in TARGET_TABLES.items()})
+    results = run_generate(make_args("historical", tables=("units", "notes")), config_dir_for(tmp_path, "historical"),
+                           target=target, table_rules={"units": soft, "notes": live})
+    got = statuses(results)
+    assert got[("units", "table")] == "FAILED" and "_FIVETRAN_DELETED" in dict(((t, k), r) for t, k, _, r in results)[("units", "table")]
+    assert got[("notes", "data_validation")] == "NEW" and ("notes", "table") not in got
