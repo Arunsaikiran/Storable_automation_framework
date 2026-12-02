@@ -23,7 +23,11 @@ def create_summary_count(run_at,run_id,validation_type,source_table_name,source_
         "target_type": target_type,
         "source_count": source_rows,
         "target_count": target_rows,
-        "failure_percentage": (round((abs(int(target_rows) - int(source_rows)) / int(source_rows))*100,2)  if target_rows is not None and source_rows is not None and source_rows != 0 else None),
+        # CHANGE: ZeroDivisionError on empty tables. The counts arrive as text, so "0" != 0 never guarded.
+        # Source 0: 0% when the target is 0 too, else 100%.
+        "failure_percentage": (None if target_rows is None or source_rows is None
+                               else round(abs(int(target_rows) - int(source_rows)) / int(source_rows) * 100, 2) if int(source_rows)
+                               else 0.0 if int(target_rows) == 0 else 100.0),
         "count_difference": (abs(int(target_rows) - int(source_rows)) if target_rows is not None and source_rows is not None else None),
         "status": status,
         "batch_start_time": batch_start_time,

@@ -481,7 +481,7 @@ def data_header(spec: TableSpec, key: str, rec: Reconciliation, filters: Filters
         f"{' (_FIVETRAN_ACTIVE = TRUE)' if filters.source_active else ''}",
         f"# Target: {'.'.join(p for p in (spec.target_database, spec.yaml_target_schema, spec.target_table) if p)} "
         f"({RULES[spec.target_type]['label']}"
-        f"{', _FIVETRAN_ACTIVE = TRUE' if filters.target_active else ''})",
+        f"{', ' + filters.target_active if filters.target_active else ''})",   # CHANGE: YAML generation (02/12/2026). the sync mode's rule
         f"# Key: {key}   Columns compared: {len(rec.pairs)}",
     ]
     if filters.source_where:
