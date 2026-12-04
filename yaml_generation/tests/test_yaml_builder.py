@@ -496,9 +496,13 @@ def test_a_postgres_array_is_written_as_json_and_flattened_like_json():
     assert yb.plain_text_columns(pairs, PG) == []
 
 
-def test_a_postgres_bytea_is_written_as_upper_case_hex_like_snowflake_binary():
+def test_binary_is_the_md5_of_upper_case_hex_on_every_side():
+    # localized_templates.body ran out of memory as hex (2026-12-02); the hash is 32 characters on each side.
     assert yb.normalized_item("body", "body", "bytea", PG) == \
-        """COALESCE(CAST(UPPER(ENCODE("body", 'hex')) AS TEXT), '<<NULL>>') AS "body\""""
+        """COALESCE(CAST(MD5(UPPER(ENCODE("body", 'hex'))) AS TEXT), '<<NULL>>') AS "body\""""
+    for engine in ("snowflake", "newbook"):
+        assert yb.normalized_item("BODY", "body", "BINARY", RULES[engine]) == \
+            """COALESCE(CAST(MD5(TO_VARCHAR("BODY", 'HEX')) AS STRING), '<<NULL>>') AS "body\""""
     assert yb.plain_text_columns(_pairs(("body", "bytea", "BODY", "BINARY")), PG) == []
 
 
@@ -525,7 +529,7 @@ def test_marketplace_integers_drop_zerofill_and_other_engines_are_unchanged():
 
 
 def test_marketplace_binary_is_hex_and_geometry_is_geojson_flattened():
-    assert yb.value_expression("`h`", "binary", MP) == "HEX(`h`)"
+    assert yb.value_expression("`h`", "binary", MP) == "MD5(HEX(`h`))"
     assert yb.value_expression("`g`", "geometry", MP) == "ST_AsGeoJSON(`g`)"
     pairs = _pairs(("g", "geometry", "G", "VARIANT"), ("h", "binary", "H", "BINARY"))
     assert yb.flattened_columns(pairs, MP) == {"g": "geometry"}

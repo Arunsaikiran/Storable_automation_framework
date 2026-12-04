@@ -52,7 +52,7 @@ filters the source and the target cell filters the target, for the count and the
 makes the two sides hold different rows (the log warns). --filter_files no reads the locations and ignores the filters.
 
 The filter cell
-  Each cell holds the table, its alias, the joins and the conditions, one clause per line:
+  Each cell holds the table, its alias, the joins and the conditions, on one line or many (line breaks are only layout):
 
       general_ledger_line_items j
       join facilities f on j.facility_id = f.id
@@ -140,6 +140,14 @@ CASE_HEADER, ACTIVE_HEADER = "case_insensitive_columns", "active"
 # CHANGE: YAML generation (02/12/2026). Fivetran sync mode -> the Snowflake target's row rule. Blank is history, as before.
 SYNC_MODE_HEADER = "fivetran_sync_mode"
 SYNC_MODE_FILTERS = {"history": FIVETRAN_FILTER, "soft delete": "_FIVETRAN_DELETED = FALSE", "live": None}
+
+
+def sync_mode_rule(text, label="fivetran_sync_mode"):
+    """The Snowflake row rule for a fivetran_sync_mode cell (None: live). Also used by utils/utility.py's sync-date queries."""
+    mode = re.sub(r"[\s_-]+", " ", (text or "").strip().lower()).removesuffix(" mode") or "history"
+    if mode not in SYNC_MODE_FILTERS:
+        raise ValueError(f"{label}: fivetran_sync_mode {mode!r} is not one of history, soft delete, live")
+    return SYNC_MODE_FILTERS[mode]
 OLD_HEADERS = {"historical filter to apply": "Historical Source Filter and Historical Target Filter",
                "incremental filters to apply": "Incremental Source Filter and Incremental Target Filter",
                "incremental_column": "source_incremental_column and target_incremental_column",
@@ -401,14 +409,16 @@ def _sheet_rows(path):
 def _count_statement(text, table):
     """The cell as a count statement. The cell holds no 'select count(*) from' (the framework adds it), so the parser reads it as before.
 
-    A cell whose first line is not a table name (with an optional alias) holds only conditions on the row's table, so the table
+    A cell whose text before the first join or where is not a table name (with an optional alias) holds only conditions on the row's table, so the table
     goes first: "created_at >= '2026-08-01'" becomes "<table> where created_at >= '2026-08-01'".
     """
-    text = text.strip()
+    # CHANGE: YAML generation (02/12/2026). Standardised first: spaces and line breaks outside quotes become one space, so a
+    # cell on one line reads like one written a clause per line. The table is the text before the first join or where.
+    text = _outside_quotes(text.strip(), lambda s: re.sub(r"\s+", " ", s)).strip()
     if text.lower().startswith("select"):
         return text
-    first_line = text.split("\n", 1)[0].strip()
-    if re.match(r"where\b", first_line, re.IGNORECASE) or not TABLE.match(first_line):
+    head = re.split(r"\s+(?:inner\s+)?join\s+|\s+where\s+", text, maxsplit=1, flags=re.IGNORECASE)[0]
+    if re.match(r"where\b", text, re.IGNORECASE) or not TABLE.match(head):
         text = f"{table} where " + re.sub(r"^where\s+", "", text, flags=re.IGNORECASE)
     return "select count(*) from " + text
 
@@ -493,13 +503,11 @@ def read(source_type, run_type, folder=None, log=None) -> dict:
             raise ValueError(f"{label}: source_key_columns and target_key_columns name different columns; columns are "
                              f"paired by name, so both must name the same key")
         source_exclude, target_exclude = (set(names(cell(position.get(header)))) for header in EXCLUDE_HEADERS)
-        mode = re.sub(r"[\s_-]+", " ", cell(position.get(SYNC_MODE_HEADER)).lower()).removesuffix(" mode") or "history"
-        if mode not in SYNC_MODE_FILTERS:
-            raise ValueError(f"{label}: fivetran_sync_mode {mode!r} is not one of history, soft delete, live")
+        rule = sync_mode_rule(cell(position.get(SYNC_MODE_HEADER)), label)
         found[table] = Row(table, location, *statements, label,
                            *(cell(position.get(header)) for header in INCREMENTAL_HEADERS), target_table,
                            TableRule(source_key or target_key or None, source_exclude, target_exclude,
-                                     set(names(cell(position.get(CASE_HEADER)))), SYNC_MODE_FILTERS[mode]),
+                                     set(names(cell(position.get(CASE_HEADER)))), rule),
                            cell(position.get(ACTIVE_HEADER)).lower() == "yes")
     log.info("Filter workbook %s: %d table(s) for %s", name, len(found), label_of)
     return found
@@ -684,7 +692,7 @@ if __name__ == "__main__":
 
     # A workbook cell has no 'select count(*) from'; the framework adds it. A cell that starts with 'select' is kept.
     assert _count_statement("events j\njoin facilities f on j.facility_id=f.id\nwhere f.company_id in (137)", "events") \
-        == "select count(*) from events j\njoin facilities f on j.facility_id=f.id\nwhere f.company_id in (137)"
+        == "select count(*) from events j join facilities f on j.facility_id=f.id where f.company_id in (137)"
     assert _count_statement("select count(*) from events", "events") == "select count(*) from events"
 
     # A cell with only conditions (no table line, no join) is about the row's table, with or without a leading 'where'.

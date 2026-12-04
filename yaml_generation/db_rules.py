@@ -61,7 +61,8 @@ RULES = {
         "json_types": {"jsonb", "json", "hstore"},
         "array_json": "TO_JSON({c})",
         "binary_types": {"bytea"},
-        "binary": "UPPER(ENCODE({c}, 'hex'))",   # Snowflake prints BINARY as upper-case hex
+        # CHANGE: YAML generation (03/12/2026). MD5 of the upper-case hex, as on Snowflake: a 10 KB bytea is 32 characters.
+        "binary": "MD5(UPPER(ENCODE({c}, 'hex')))",
         "refused_types": set(),
         "schema_query": (
             "SELECT\n"
@@ -90,7 +91,6 @@ RULES = {
         # text and ntext cannot be passed to TRIM(), so they are cast without trimming.
         "large_text_types": {"text", "ntext"},
         "integer_types": {"int", "bigint", "smallint", "tinyint"},
-        # rowversion is reported as "timestamp": a binary counter with no match in Snowflake.
         "refused_types": {"timestamp"},
         "money_types": {"money"},
         "money": "CAST({c} AS DECIMAL(38,4))",
@@ -210,7 +210,7 @@ RULES = {
         "json_types": {"json"},
         # Snowflake prints BINARY as upper-case hex, as HEX() does.
         "binary_types": {"binary", "varbinary"},
-        "binary": "HEX({c})",
+        "binary": "MD5(HEX({c}))",   # CHANGE: YAML generation (03/12/2026). Hashed, as on Snowflake
         # Fivetran lands spatial types as JSON (VARIANT): GeoJSON here, flattened on both sides like json.
         "geometry_types": {"geometry", "point", "linestring", "polygon", "multipoint", "multilinestring", "multipolygon",
                            "geometrycollection", "geomcollection"},
@@ -289,6 +289,9 @@ RULES = {
         "text_types": {"text", "varchar"},
         "large_text_types": set(),
         "integer_types": {"number"},
+        # CHANGE: YAML generation (03/12/2026). MD5 of upper-case hex, whatever the session's BINARY_OUTPUT_FORMAT.
+        "binary_types": {"binary"},
+        "binary": "MD5(TO_VARCHAR({c}, 'HEX'))",
         "refused_types": set(),
         "schema_query": (
             "SELECT\n"
@@ -317,6 +320,9 @@ RULES = {
         "text_types": {"text", "varchar"},
         "large_text_types": set(),
         "integer_types": {"number"},
+        # CHANGE: YAML generation (03/12/2026). MD5 of upper-case hex, whatever the session's BINARY_OUTPUT_FORMAT.
+        "binary_types": {"binary"},
+        "binary": "MD5(TO_VARCHAR({c}, 'HEX'))",
         "refused_types": set(),
         "schema_query": (
             "SELECT\n"
