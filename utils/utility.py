@@ -17,6 +17,7 @@ from utils.exceptions import NoNewDataError,NoNewSyncError
 # engine. Before, this tuple repeated them by hand. The layers were renamed bronze_<engine>_<application> so the name says the
 # application: bronze_postgres -> bronze_postgres_edge, bronze_mssql -> bronze_mssql_sitelink. CRM and Newbook keep their names.
 from yaml_generation.filter_files import LAYERS as _LAYERS
+from yaml_generation.filter_files import sync_mode_rule  # CHANGE: YAML generation (02/12/2026). Sync-date queries follow fivetran_sync_mode.
 BRONZE_LAYERS = tuple(_LAYERS)
 
 
@@ -691,10 +692,13 @@ def get_dates(base_dir,validation,table_name,layer,target_conn,target_table_name
         raise ValueError(f"No {date_column} found for table '{table_name.lower()}' in {control_table_path}; seed a value first")
     previous_sync_date = rows.iloc[0]
 
+    # CHANGE: YAML generation (02/12/2026). The row rule follows the master's fivetran_sync_mode (soft delete and live tables
+    # have no _FIVETRAN_ACTIVE, so the hard-coded rule failed there). Same rule as the generated YAML.
+    rule = sync_mode_rule(filt_df['fivetran_sync_mode'].fillna('').iloc[0] if 'fivetran_sync_mode' in filt_df else '', table_name)
     target_query_sync = f"""
     SELECT max(_fivetran_synced) as MAX_FIVETRAN_SYNCED
     FROM {target_table}
-    WHERE _FIVETRAN_ACTIVE = TRUE
+    {f"WHERE {rule}" if rule else ""}
     """
     logger.info("Target query: %s",target_query_sync)
 
@@ -714,7 +718,7 @@ def get_dates(base_dir,validation,table_name,layer,target_conn,target_table_name
     target_query_updated = f"""
     SELECT max({incremental_column}) as MAX_UPDATED,min({incremental_column}) as MIN_UPDATED
     FROM {target_table}
-    WHERE _FIVETRAN_ACTIVE = TRUE AND _FIVETRAN_SYNCED > '{previous_sync_date}' and _fivetran_synced <= '{max_fivetran_synced}'
+    WHERE {f"{rule} AND " if rule else ""}_FIVETRAN_SYNCED > '{previous_sync_date}' and _fivetran_synced <= '{max_fivetran_synced}'
     """
     logger.info("Target query: %s",target_query_updated)
     target_df = target_conn.execute_query(target_query_updated)
@@ -740,10 +744,12 @@ def get_max_sync_date(target_conn,target_table_name,control_table_path,layer,env
         return None
     target_schema = filt_df['target_schema'].iloc[0].replace("{env}", environment)
     target_database = filt_df['target_database'].iloc[0].replace("{env}", environment)
+    # CHANGE: YAML generation (02/12/2026). Rule from fivetran_sync_mode, as in get_dates().
+    rule = sync_mode_rule(filt_df['fivetran_sync_mode'].fillna('').iloc[0] if 'fivetran_sync_mode' in filt_df else '', target_table_name)
     query = f"""
     SELECT max(_fivetran_synced) as MAX_FIVETRAN_SYNCED
     FROM {target_database}.{target_schema}.{target_table_name}
-    WHERE _FIVETRAN_ACTIVE = TRUE
+    {f"WHERE {rule}" if rule else ""}
     """
     logger.info("Target query: %s", query)
     df = target_conn.execute_query(query)

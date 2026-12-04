@@ -90,7 +90,7 @@ def test_a_comment_marker_is_read_through_and_check_filter_refuses_it():
 
 
 def test_a_workbook_cell_gets_the_count_prefix_and_a_select_is_kept():
-    assert ff._count_statement("events j\nwhere j.x = 1", "events") == "select count(*) from events j\nwhere j.x = 1"
+    assert ff._count_statement("events j\nwhere j.x = 1", "events") == "select count(*) from events j where j.x = 1"
     assert ff._count_statement("select count(*) from events", "events") == "select count(*) from events"
 
 
@@ -594,3 +594,44 @@ def test_each_shipped_newbook_workbook_is_one_schema_with_a_mapping_sheet(app, s
     rows = ff.read(f"newbook_{app}", "historical", log=LOG)
     assert rows and {(r.location.source_schema, r.location.target_schema) for r in rows.values()} == {(schema, schema)}
     assert ff.schema_mapping(f"newbook_{app}", log=LOG)[0]
+
+
+@pytest.mark.parametrize("cell", [
+    "events j join facilities f on j.facility_id=f.id where f.company_id in (137) and j.created_at >= '2024-08-01'",
+    "events j\njoin facilities f\n  on j.facility_id=f.id\nwhere f.company_id in (137)\n and j.created_at >= '2024-08-01'",
+    "  events   j   JOIN facilities f on j.facility_id=f.id WHERE f.company_id in (137) AND j.created_at >= '2024-08-01'  "])
+def test_a_filter_cell_reads_the_same_on_one_line_or_many(cell):
+    got = ff.convert(ff._count_statement(cell, "events"), "postgres", "public", "{env}_EDGE_BRONZE", "STOREDGE_FMS_PUBLIC", "fms")
+    assert got[0] == ("created_at >= '2024-08-01' AND facility_id IN "
+                      '(SELECT id FROM "fms"."public"."facilities" WHERE company_id in (137))'), got
+    assert ff._count_statement("created_at >= '2026-08-01'", "units") == "select count(*) from units where created_at >= '2026-08-01'"
+    assert "'a  b'" in ff._count_statement("units u where u.code = 'a  b'", "units")
+
+
+def test_sync_date_queries_follow_the_rows_fivetran_sync_mode(tmp_path):
+    # utils/utility.py get_dates() and get_max_sync_date() use the row's fivetran_sync_mode, like the generated YAML.
+    import pandas as pd
+    from utils.utility import get_dates, get_max_sync_date
+    header = ["Target Table Name", "layer", "target_database", "target_schema", "target_incremental_column",
+              "count_validation_last_run_date", "data_validation_last_run_date", "fivetran_sync_mode"]
+    rows = [[t, "bronze_postgres_edge", "{env}_EDGE_BRONZE", "S", "UPDATED_AT", "2026-11-01 00:00:00", "", m]
+            for t, m in (("h", None), ("sd", "Soft Delete"), ("lv", "live"))]
+    path = str(_workbook(tmp_path / "m.xlsx", {"Sheet1": [header, *rows]}))
+
+    class Conn:
+        def __init__(self): self.queries = []
+        def execute_query(self, q):
+            self.queries.append(q)
+            ts = pd.Timestamp("2026-12-01 00:00:00")
+            return pd.DataFrame({"MAX_FIVETRAN_SYNCED": [ts], "MAX_UPDATED": [ts], "MIN_UPDATED": [ts]})
+
+    expected = {"h": "_FIVETRAN_ACTIVE = TRUE", "sd": "_FIVETRAN_DELETED = FALSE", "lv": None}
+    for table, rule in expected.items():
+        conn = Conn()
+        get_dates("", "count", table, "bronze_postgres_edge", conn, table, path, "DEV")
+        get_max_sync_date(conn, table, path, "bronze_postgres_edge", "DEV")
+        for q in conn.queries:
+            assert (rule in q) if rule else ("_FIVETRAN_ACTIVE" not in q and "_FIVETRAN_DELETED" not in q)
+        assert "_FIVETRAN_SYNCED >" in conn.queries[1]
+    with pytest.raises(ValueError, match="fivetran_sync_mode"):
+        ff.sync_mode_rule("weekly", "x")
