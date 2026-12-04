@@ -159,12 +159,13 @@ RULES = {
         "trim": "TRIM({c})",
         "timestamp": "DATE_FORMAT({c}, '%Y-%m-%d %H:%i:%s.%f')",
         "date": "DATE_FORMAT({c}, '%Y-%m-%d')",
+        "boolean_follows_target": True,
         "boolean_types": {"bit"},                                   # not used on ESS today
         "timestamp_types": {"datetime", "timestamp"},               # both used on ESS
         "date_types": {"date"},
         "text_types": {"varchar", "char", "enum", "set"},           # ESS uses varchar
         "large_text_types": {"text", "tinytext", "mediumtext", "longtext"},  # ESS uses text, mediumtext, longtext
-        "integer_types": {"int", "bigint", "smallint", "mediumint", "tinyint"},  # ESS uses int, bigint, tinyint
+        "integer_types": {"int", "bigint", "smallint", "mediumint","tinyint"},  # ESS uses int, bigint, tinyint
         "json_types": {"json"},                                     # used on ESS
         "refused_types": set(),
         "schema_query": (
