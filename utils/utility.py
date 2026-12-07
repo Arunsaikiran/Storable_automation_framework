@@ -666,9 +666,9 @@ def check_freshness(source_conn,target_conn,source_table_name,target_table_name,
         freshness_check = 'Pass'
     return freshness_check
 
-def get_dates(base_dir,validation,table_name,layer,target_conn,target_table_name,control_table_path,environment):
+def get_dates(validation,table_name,layer,target_conn,target_table_name,control_table_path,environment):
     
-    date_column = 'data_validation_last_run_date' if validation == 'data' else 'count_validation_last_run_date'
+    date_column = f'{environment}_data_validation_last_run_date' if validation == 'data' else f'{environment}_count_validation_last_run_date'
     control_df = pd.read_excel(control_table_path, dtype=str,sheet_name="Sheet1")
     # CHANGE: YAML generation (17/11/2026). Layer names renamed (bronze_postgres_edge, bronze_mssql_sitelink); the queries are unchanged.
     filt_df = control_df[
@@ -813,11 +813,11 @@ def _update_control_workbook(file_location, table_name, layer, date_column, sync
 #         control_df.loc[mask, column] = str(value)
 #     control_df.to_csv(file_location, index=False)
 
-def update_control_table(file_location, table_name, layer, validation, sync_date):
+def update_control_table(file_location, table_name, layer, validation, sync_date, environment):
     date_column = (
-        'data_validation_last_run_date'
+        f'{environment}_data_validation_last_run_date'
         if validation == 'data'
-        else 'count_validation_last_run_date'
+        else f'{environment}_count_validation_last_run_date'
     )
     control_df = pd.read_excel(file_location,dtype=str,sheet_name="Sheet1")
     mask = (
@@ -845,7 +845,7 @@ def update_control_table(file_location, table_name, layer, validation, sync_date
 def get_incremental_dates(base_dir,source_conn,target_conn,source_table_name,target_table_name,control_table_path,layer_type,environment,validation):
     if check_freshness(source_conn,target_conn,source_table_name,target_table_name,control_table_path,layer_type,environment) == "Fail":
         raise RuntimeError(f"Freshness check failed for {target_table_name}")
-    return get_dates(base_dir,validation,target_table_name,layer_type,target_conn,target_table_name,control_table_path,environment)
+    return get_dates(validation,target_table_name,layer_type,target_conn,target_table_name,control_table_path,environment)
 
 def get_api_creds(path, layer):
     with open(path, "r") as f:
