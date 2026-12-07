@@ -99,7 +99,7 @@ def check_filter(text, label: str, source_type=None, placeholders=False):
     for bad in FORBIDDEN_IN_FILTER:
         if bad in probe:
             raise ValueError(f"{label}: the filter may not contain {bad!r}: {text}")
-    if source_type == "mssql" and BARE_BOOLEAN.search(QUOTED.sub("", text)):
+    if source_type in ("mssql", "mssql_molo") and BARE_BOOLEAN.search(QUOTED.sub("", text)):
         raise ValueError(f"{label}: SQL Server has no TRUE or FALSE. Write 1 or 0 for a bit column: {text}")
     return text
 

@@ -134,7 +134,7 @@ def generate(args, source_db, target_db, config_dir, table_rules, log, stamp, fi
     table_rules         {table: filter_files.TableRule}: the row's key and exclude cells, per side.
     incremental_columns {table: (source column, target column)} from the master workbook's source_incremental_column and
                         target_incremental_column cells (filter_files.Row). Read on an incremental run only. Either one
-                        blank: the table's data and count FAIL.
+                        blank: the table's data and count FAIL. None: incremental_load_type full, no window.
     target_tables       {table: target name} from the master workbook's Target Table Name cells (filter_files.Row). A table
                         not in it is looked up in the target under its source name. CHANGE: YAML generation (24/11/2026).
     """
@@ -256,12 +256,17 @@ def generate(args, source_db, target_db, config_dir, table_rules, log, stamp, fi
                 else:
                     schema_entries[table] = {}
 
-            if args.run_type == "incremental" and (data_wanted or count_wanted):
+            # CHANGE: YAML generation (07/12/2026). incremental_load_type full (incremental_columns[table] is None): no window,
+            # the whole table is compared; the validators then run it as a historical query (no :start_time).
+            columns = (incremental_columns or {}).get(table, ("", ""))
+            if args.run_type == "incremental" and columns is None:
+                log.info("%s: incremental_load_type full, so the incremental YAML has no window", table)
+            elif args.run_type == "incremental" and (data_wanted or count_wanted):
                 # The window is the validators' (CSV and Fivetran at run time). Always written: a side that lacks the column
                 # gets a WARNING, and the query fails there.
                 # A blank cell FAILS the table's data and count, with no guessed updated_at: the validators' freshness check
                 # reads the same cells and would fail on them anyway.
-                source_column, target_column = (incremental_columns or {}).get(table, ("", ""))
+                source_column, target_column = columns
                 blank = [header for header, value in zip(filter_files.INCREMENTAL_HEADERS, (source_column, target_column))
                          if not value]
                 if blank:
@@ -476,8 +481,9 @@ def run_for_validation(layer_type, tables, environment, run_type, data_validatio
             results += generate(group, source_db, target_dbs[where.target_type], config_dir, table_rules[where], log, stamp,
                                 file_filters=file_filters, create_only=create_only,
                                 schema_mapping=schema_mapping if where == schema_home else None,
-                                incremental_columns={table: (rows[table].source_incremental_column,
-                                                             rows[table].target_incremental_column) for table in names},
+                                incremental_columns={table: None if rows[table].full_load else
+                                                     (rows[table].source_incremental_column,
+                                                      rows[table].target_incremental_column) for table in names},
                                 target_tables={table: rows[table].target_table for table in names})
         except ValueError as exc:
             # A schema that lists no table. Its tables FAIL; the next location still runs.

@@ -669,6 +669,15 @@ def test_a_blank_target_incremental_column_fails_the_incremental_data_and_count(
     assert detail_of(results, "units", "count_validation").startswith("no target_incremental_column in its row of")
 
 
+def test_a_full_load_table_gets_no_window_on_an_incremental_run(tmp_path):
+    """07/12/2026: incremental_load_type full (None) writes the whole-table queries, even with blank columns."""
+    config = config_dir_for(tmp_path, "incremental")
+    results = run_generate(make_args("incremental", tables=("units",)), config, incremental_columns={"units": None})
+    assert statuses(results)[("units", "data_validation")] == "NEW"
+    assert ":start_time" not in data_block(config, "units")["sourcequery"]
+    assert ":start_time" not in count_block(config, "bronze_postgres_edge", "units")["targetquery"]
+
+
 def test_a_blank_incremental_column_does_not_matter_on_a_historical_run(tmp_path):
     config = config_dir_for(tmp_path, "historical")
     results = run_generate(make_args("historical", tables=("units",)), config, incremental_columns={"units": ("", "")})

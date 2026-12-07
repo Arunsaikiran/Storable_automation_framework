@@ -18,7 +18,8 @@ class Mssqlserver(Database):
         if self.UID and self.PWD:
             self._conn = pyodbc.connect(
                     f"DRIVER={{{self.DRIVER}}};"
-                    f"SERVER=tcp:{self.SERVER},1400;"#,1400 add for storable mssqlserver
+                    # CHANGE: YAML generation (04/12/2026). A server written as host,port keeps its port (Molo: 1433); else 1400 (SiteLink).
+                    f"SERVER=tcp:{self.SERVER if ',' in self.SERVER else self.SERVER + ',1400'};"#,1400 add for storable mssqlserver
                     f"DATABASE={self.DATABASE};"
                     f"UID={self.UID};"
                     f"PWD={self.PWD};"
