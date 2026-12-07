@@ -646,3 +646,34 @@ def test_sync_date_queries_follow_the_rows_fivetran_sync_mode(tmp_path):
         assert "_FIVETRAN_SYNCED >" in conn.queries[1]
     with pytest.raises(ValueError, match="fivetran_sync_mode"):
         ff.sync_mode_rule("weekly", "x")
+
+
+def test_location_cells_and_names_are_compared_in_lower_case(tmp_path):
+    # 'Edge' / 'EDGE', 'Snowflake' / 'SNOWFLAKE', 'History' / 'HISTORY': one group, one rule.
+    upper = [str(v).upper() if v and "{env}" not in str(v) else v for v in EDGE]
+    _workbook(tmp_path / "bronze_postgres_edge_master.xlsx", {"s": [[*HEADER, "fivetran_sync_mode"],
+              ["units", None, None, None, None, *EDGE, "history"], ["NOTES", None, None, None, None, *upper, "HISTORY"]]})
+    rows = ff.read("postgres", "historical", folder=tmp_path, log=LOG)
+    assert rows["units"].location is rows["NOTES"].location
+    assert ff.spelled(["notes"], rows) == ["NOTES"]
+
+
+def test_env_in_a_schema_is_kept_for_the_yaml_and_filled_for_the_run(tmp_path):
+    # AWS{ENV}_DEVT5000_DBO: written {env} in the YAML, filled per --environment (DEV, STG, QAT, PRD) for live reads.
+    from types import SimpleNamespace
+    from yaml_generation.generate_yaml import resolve_args
+    cell = "events j\njoin facilities f on j.facility_id=f.id\nwhere f.company_id in (137)"
+    where = ["Edge", "fms", "pub{ENV}", "Snowflake", "{env}_EDGE_BRONZE", "AWS{Env}_DEVT5000_DBO"]
+    _workbook(tmp_path / "bronze_postgres_edge_master.xlsx", {"s": [HEADER, ["events", None, None, cell, cell, *where]]})
+    rows = ff.read("postgres", "historical", folder=tmp_path, log=LOG)
+    location = rows["events"].location
+    assert (location.source_schema, location.target_schema) == ("pub{env}", "AWS{env}_DEVT5000_DBO")
+    source, target = ff.filters(rows, log=LOG)["events"]
+    assert '"pub{env}"."facilities"' in source and '"AWS{env}_DEVT5000_DBO"."FACILITIES"' in target
+    args = resolve_args(SimpleNamespace(data_validation="yes", count_validation="no", schema_validation="no", tables=["events"],
+                                        environment="prod", target_template=location.target_database,
+                                        source_database="fms", source_schema=location.source_schema,
+                                        target_schema=location.target_schema))
+    assert (args.source_schema_live, args.target_schema_live, args.target_database) == (
+        "pubPRD", "AWSPRD_DEVT5000_DBO", "PRD_EDGE_BRONZE")
+    assert ff.fill_env("AWS{env}_DEVT5000_DBO", "stg") == "AWSSTG_DEVT5000_DBO" and ff.fill_env(float("nan"), "dev") != "nan"

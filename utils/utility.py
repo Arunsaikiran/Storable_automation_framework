@@ -17,7 +17,7 @@ from utils.exceptions import NoNewDataError,NoNewSyncError
 # engine. Before, this tuple repeated them by hand. The layers were renamed bronze_<engine>_<application> so the name says the
 # application: bronze_postgres -> bronze_postgres_edge, bronze_mssql -> bronze_mssql_sitelink. CRM and Newbook keep their names.
 from yaml_generation.filter_files import LAYERS as _LAYERS
-from yaml_generation.filter_files import sync_mode_rule  # CHANGE: YAML generation (02/12/2026). Sync-date queries follow fivetran_sync_mode.
+from yaml_generation.filter_files import fill_env, sync_mode_rule  # CHANGE: YAML generation (02/12/2026). Sync-date queries follow fivetran_sync_mode.
 BRONZE_LAYERS = tuple(_LAYERS)
 
 
@@ -629,15 +629,18 @@ def data_context():
 def check_freshness(source_conn,target_conn,source_table_name,target_table_name,control_table_path,layer_type,environment,threshold:int=2):
     freshness_check = 'Fail'
     control_df = pd.read_excel(control_table_path, dtype=str)
+    # CHANGE: YAML generation (07/12/2026). Headers matched in lower case, as the generator reads them.
+    control_df.columns = control_df.columns.str.strip().str.lower()
     # CHANGE: YAML generation (17/11/2026). Layer names renamed (bronze_postgres_edge, bronze_mssql_sitelink); the queries are unchanged.
     filt_df = control_df[
-        control_df['Target Table Name'].str.strip().str.lower()
+        control_df['target table name'].str.strip().str.lower()
         == target_table_name.strip().lower()
     ]    
-    source_schema = filt_df['source_schema'].iloc[0]
-    source_database = filt_df['source_database'].iloc[0]
-    target_schema = filt_df['target_schema'].iloc[0].replace("{env}", environment)
-    target_database = filt_df['target_database'].iloc[0].replace("{env}", environment)
+    # CHANGE: YAML generation (07/12/2026). {env} filled in every schema and database cell (AWS{env}_DEVT5000_DBO).
+    source_schema = fill_env(filt_df['source_schema'].iloc[0], environment)
+    source_database = fill_env(filt_df['source_database'].iloc[0], environment)
+    target_schema = fill_env(filt_df['target_schema'].iloc[0], environment)
+    target_database = fill_env(filt_df['target_database'].iloc[0], environment)
     # CHANGE: YAML generation (25/11/2026). incremental_column is split per side in the master workbook: source query uses
     # source_incremental_column, target query uses target_incremental_column.
     source_incremental_column = filt_df['source_incremental_column'].iloc[0]
@@ -670,13 +673,15 @@ def get_dates(base_dir,validation,table_name,layer,target_conn,target_table_name
     
     date_column = 'data_validation_last_run_date' if validation == 'data' else 'count_validation_last_run_date'
     control_df = pd.read_excel(control_table_path, dtype=str,sheet_name="Sheet1")
+    # CHANGE: YAML generation (07/12/2026). Headers matched in lower case, as the generator reads them.
+    control_df.columns = control_df.columns.str.strip().str.lower()
     # CHANGE: YAML generation (17/11/2026). Layer names renamed (bronze_postgres_edge, bronze_mssql_sitelink); the queries are unchanged.
     filt_df = control_df[
-        control_df['Target Table Name'].str.strip().str.lower()
+        control_df['target table name'].str.strip().str.lower()
         == target_table_name.strip().lower()
     ]
-    target_schema = filt_df['target_schema'].iloc[0].replace("{env}", environment)
-    target_database = filt_df['target_database'].iloc[0].replace("{env}", environment)
+    target_schema = fill_env(filt_df['target_schema'].iloc[0], environment)   # CHANGE: YAML generation (07/12/2026). {env} in the schema too
+    target_database = fill_env(filt_df['target_database'].iloc[0], environment)
     # CHANGE: YAML generation (25/11/2026). The window is read from the target, so it uses target_incremental_column.
     incremental_column = filt_df['target_incremental_column'].iloc[0]
     target_table =  f"{target_database}.{target_schema}.{target_table_name}"
@@ -685,8 +690,9 @@ def get_dates(base_dir,validation,table_name,layer,target_conn,target_table_name
     # control_df = pd.read_excel(control_file,sheet_name="Sheet1")
     # CHANGE: YAML generation (17/11/2026). Table names compared in lower case on BOTH sides. Before, only table_name was lowered,
     # so a workbook row written with capitals (CRM CenterShiftPromos, Newbook BOOKINGS) never matched and the run failed.
-    rows = (control_df[(control_df['Target Table Name'].astype(str).str.strip().str.lower() == table_name.strip().lower())
-                       & (control_df['layer'] == layer)][date_column])
+    # CHANGE: YAML generation (07/12/2026). layer compared in lower case on both sides, like the table name.
+    rows = (control_df[(control_df['target table name'].astype(str).str.strip().str.lower() == table_name.strip().lower())
+                       & (control_df['layer'].astype(str).str.strip().str.lower() == layer.strip().lower())][date_column])
 
     if rows.empty:
         raise ValueError(f"No {date_column} found for table '{table_name.lower()}' in {control_table_path}; seed a value first")
@@ -736,14 +742,16 @@ def get_max_sync_date(target_conn,target_table_name,control_table_path,layer,env
     """Latest _fivetran_synced of the target table (used to record the sync date after a historical run).
     Returns None when the target has no active rows. No freshness or previous-date checks."""
     control_df = pd.read_excel(control_table_path, dtype=str, sheet_name="Sheet1")
+    # CHANGE: YAML generation (07/12/2026). Headers matched in lower case, as the generator reads them.
+    control_df.columns = control_df.columns.str.strip().str.lower()
     filt_df = control_df[
-        (control_df['Target Table Name'].astype(str).str.strip().str.lower() == target_table_name.strip().lower())
-        & (control_df['layer'] == layer)
+        (control_df['target table name'].astype(str).str.strip().str.lower() == target_table_name.strip().lower())
+        & (control_df['layer'].astype(str).str.strip().str.lower() == layer.strip().lower())  # CHANGE: YAML generation. layer compared in lower case on both sides, like the table name.
     ]
     if filt_df.empty:
         return None
-    target_schema = filt_df['target_schema'].iloc[0].replace("{env}", environment)
-    target_database = filt_df['target_database'].iloc[0].replace("{env}", environment)
+    target_schema = fill_env(filt_df['target_schema'].iloc[0], environment)   # CHANGE: YAML generation (07/12/2026). {env} in the schema too
+    target_database = fill_env(filt_df['target_database'].iloc[0], environment)
     # CHANGE: YAML generation (02/12/2026). Rule from fivetran_sync_mode, as in get_dates().
     rule = sync_mode_rule(filt_df['fivetran_sync_mode'].fillna('').iloc[0] if 'fivetran_sync_mode' in filt_df else '', target_table_name)
     query = f"""
@@ -767,8 +775,8 @@ def _update_control_workbook(file_location, table_name, layer, date_column, sync
     from openpyxl import load_workbook
     wb = load_workbook(file_location)
     ws = wb["Sheet1"]
-    headers = {cell.value: cell.column for cell in ws[1]}
-    for needed in ('Target Table Name', 'layer'):
+    headers = {str(cell.value).strip().lower(): cell.column for cell in ws[1]}   # CHANGE: YAML generation (07/12/2026). Any case
+    for needed in ('target table name', 'layer'):
         if needed not in headers:
             raise KeyError(f"Column '{needed}' not in {file_location}")
     if date_column not in headers:
@@ -776,8 +784,8 @@ def _update_control_workbook(file_location, table_name, layer, date_column, sync
         return
     updated = False
     for row in range(2, ws.max_row + 1):
-        name = ws.cell(row=row, column=headers['Target Table Name']).value
-        if str(name).strip().lower() == table_name.strip().lower() and ws.cell(row=row, column=headers['layer']).value == layer:
+        name = ws.cell(row=row, column=headers['target table name']).value
+        if str(name).strip().lower() == table_name.strip().lower() and str(ws.cell(row=row, column=headers['layer']).value).strip().lower() == layer.strip().lower():  # CHANGE: YAML generation. layer compared in lower case on both sides, like the table name.
             ws.cell(row=row, column=headers[date_column]).value = str(sync_date)
             updated = True
     if not updated:
@@ -820,10 +828,13 @@ def update_control_table(file_location, table_name, layer, validation, sync_date
         else 'count_validation_last_run_date'
     )
     control_df = pd.read_excel(file_location,dtype=str,sheet_name="Sheet1")
+    # CHANGE: YAML generation (07/12/2026). Headers matched in lower case; the file's own headers are written back below.
+    headers = list(control_df.columns)
+    control_df.columns = control_df.columns.str.strip().str.lower()
     mask = (
         # CHANGE: YAML generation (17/11/2026). Lower case on both sides, as in get_dates().
-        (control_df['Target Table Name'].astype(str).str.strip().str.lower() == table_name.strip().lower()) &
-        (control_df['layer'] == layer)
+        (control_df['target table name'].astype(str).str.strip().str.lower() == table_name.strip().lower()) &
+        (control_df['layer'].astype(str).str.strip().str.lower() == layer.strip().lower())  # CHANGE: YAML generation (07/12/2026). layer compared in lower case on both sides, like the table name.
     )
 
     if not mask.any():
@@ -837,6 +848,7 @@ def update_control_table(file_location, table_name, layer, validation, sync_date
             continue
         control_df.loc[mask, column] = str(value)
     with pd.ExcelWriter(file_location, engine='openpyxl', mode='a', if_sheet_exists='replace') as writer:
+        control_df.columns = headers
         control_df.to_excel(writer, sheet_name="Sheet1", index=False)
 
 

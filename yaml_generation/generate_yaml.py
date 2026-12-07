@@ -85,7 +85,7 @@ from yaml_generation.yaml_builder import (  # noqa: E402
     write_schema_file,
 )
 
-ENV_TOKENS = {"dev": "DEV", "stg": "STG", "qat": "QAT", "prod": "PRD", "local": "DEV"}  # local is DEV, as in the validators
+ENV_TOKENS = filter_files.ENV_TOKENS  # CHANGE: YAML generation (07/12/2026). One table, shared with utils/utility.py
 READY_STATUSES = {"NEW", "UPDATED", "UNCHANGED", "PRESENT"}
 
 
@@ -111,6 +111,10 @@ def resolve_args(args):
     # workbook writes it, for the YAML; source_database_live is the name this run reads; env_token fills the schema query.
     args.source_database_live = args.source_database.replace(ENV_PLACEHOLDER, token) if args.source_database else None
     args.env_token = token
+    # CHANGE: YAML generation (07/12/2026). {env} in a schema too (AWS{env}_DEVT5000_DBO): the YAML keeps it, the catalogue reads fill it.
+    args.source_schema_live, args.target_schema_live = (
+        name.replace(ENV_PLACEHOLDER, token) if name else name
+        for name in (getattr(args, "source_schema", None), getattr(args, "target_schema", None)))
     return args
 
 
@@ -153,11 +157,11 @@ def generate(args, source_db, target_db, config_dir, table_rules, log, stamp, fi
     want_count = args.count_validation == "yes"
 
     # An empty listing would make every table look missing. Refused before anything is read or written.
-    if not db_rules.list_tables(source_db, args.source_schema, prefix=source_prefix, rules=source):
-        raise ValueError(f"no tables visible in source schema {args.source_schema}: check source_schema in the filter "
+    if not db_rules.list_tables(source_db, args.source_schema_live, prefix=source_prefix, rules=source):
+        raise ValueError(f"no tables visible in source schema {args.source_schema_live}: check source_schema in the filter "
                          f"workbook and the role's access (nothing was changed)")
-    if not db_rules.list_tables(target_db, args.target_schema, prefix=prefix, rules=snow):
-        raise ValueError(f"no tables visible in {target_label} schema {args.target_database}.{args.target_schema}: check "
+    if not db_rules.list_tables(target_db, args.target_schema_live, prefix=prefix, rules=snow):
+        raise ValueError(f"no tables visible in {target_label} schema {args.target_database}.{args.target_schema_live}: check "
                          f"target_database and target_schema in the filter workbook, and the role's access (nothing was changed)")
     results = []
     count_entries = {}
@@ -200,14 +204,14 @@ def generate(args, source_db, target_db, config_dir, table_rules, log, stamp, fi
                          source_database=args.source_database, target_type=target_type,
                          target_table_name=(target_tables or {}).get(table))
         try:
-            source_columns = db_rules.list_columns(source_db, args.source_schema, table, prefix=source_prefix, rules=source)
-            target_columns = db_rules.list_columns(target_db, spec.target_schema, spec.target_table, prefix=prefix, rules=snow)
+            source_columns = db_rules.list_columns(source_db, args.source_schema_live, table, prefix=source_prefix, rules=source)
+            target_columns = db_rules.list_columns(target_db, args.target_schema_live, spec.target_table, prefix=prefix, rules=snow)
             if not source_columns:
-                reason = f"not in source schema {args.source_schema}, or not visible to this login (it needs read access)"
+                reason = f"not in source schema {args.source_schema_live}, or not visible to this login (it needs read access)"
                 results.append((table, "table", "FAILED", f"{reason}; nothing was changed"))
                 continue
             if not target_columns:
-                reason = (f"not in {target_label} {args.target_database}.{spec.target_schema}, or not visible to this role "
+                reason = (f"not in {target_label} {args.target_database}.{args.target_schema_live}, or not visible to this role "
                           f"(it needs read access)")
                 results.append((table, "table", "FAILED", f"{reason}; nothing was changed"))
                 continue
@@ -290,7 +294,7 @@ def generate(args, source_db, target_db, config_dir, table_rules, log, stamp, fi
                 # _FIVETRAN_START is never compared, so the key is ID. A key named in the row's key cells is used as written.
                 key_columns = rule.key_columns
                 if not key_columns:
-                    read_key = db_rules.primary_key_columns(source_db, args.source_schema, table, source, prefix=source_prefix)
+                    read_key = db_rules.primary_key_columns(source_db, args.source_schema_live, table, source, prefix=source_prefix)
                     dropped = {normalize_name(k) for k in read_key} & (rule.source_exclude | rule.target_exclude)
                     # A key that is all excluded is kept as read, so the failure below names the excluded column.
                     key_columns = [k for k in read_key if normalize_name(k) not in dropped] or read_key
