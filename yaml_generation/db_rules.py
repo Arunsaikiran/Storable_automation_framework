@@ -339,13 +339,18 @@ RULES = {
 for _app in ("common", "corporation", "instances", "login"):
     RULES[f"newbook_{_app}"] = {**RULES["newbook"], "label": f"Newbook {_app.title()}"}
 
+# CHANGE: YAML generation (04/12/2026). Molo (bronze_mssql_molo) is SQL Server like SiteLink: same rules, its own label.
+# The database name molo-web has a hyphen, so the schema query brackets it.
+RULES["mssql_molo"] = {**RULES["mssql"], "label": "SQL Server Molo",
+                       "schema_query": RULES["mssql"]["schema_query"].replace("FROM {database}.", "FROM [{database}].")}
+
 # CHANGE: YAML generation (25/11/2026). Excluded columns (Fivetran, uts) are no longer here: each master row names them per side.
 
 # The engine keys a layer may use as its SOURCE (filter_files.LAYERS). A source can be Snowflake too: the newbook_* keys are
 # Snowflake sources (Fivetran-landed). A new Snowflake source gets its own key, a copy of the "newbook" block (fivetran_source,
 # catalogue_prefix), never "snowflake" itself: that block is the target's (no keys read, catalogue through the target database).
 # The target is not listed here: each workbook row names it (target_application), Snowflake or another engine (CRM: MySQL CRM).
-SOURCE_TYPES = ["postgres", "mssql", "athena", "redshift", "mysql_crm", "mysql_ess", "mysql_marketplace",
+SOURCE_TYPES = ["postgres", "mssql", "mssql_molo", "athena", "redshift", "mysql_crm", "mysql_ess", "mysql_marketplace",
                 "newbook_common", "newbook_corporation", "newbook_instances", "newbook_login"]
 
 # Lengths and precisions in a type name, e.g. "(10,2)" or "(3)".

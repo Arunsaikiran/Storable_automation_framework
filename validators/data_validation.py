@@ -97,7 +97,9 @@ def validate_data(ctx):
                     target_df = pd.DataFrame()
                     source_obj = get_database(source,BASE_DIR,environment)
                     target_obj = get_database(target,BASE_DIR,environment)  
-                    if run_type == "historical":
+                    # CHANGE: YAML generation (07/12/2026). An incremental query with no window (incremental_load_type full)
+                    # runs as historical: whole table, no freshness check, control table updated on PASS.
+                    if run_type == "historical" or ":start_time" not in source_query + target_query:
                         # Capture the target sync watermark BEFORE the comparison so rows synced meanwhile are not marked validated
                         try:
                             sync_date = get_max_sync_date(target_obj,target_table_name,control_table_path,layer[0],environment)

@@ -229,6 +229,17 @@ def test_key_columns_exclude_columns_and_both_incremental_columns_are_read_from_
     assert rows["notes"].rule == ff.TableRule() and rows["notes"].rule.key_columns is None
 
 
+def test_incremental_load_type_full_blank_and_invalid(tmp_path):
+    """07/12/2026: full sets full_load; blank is incremental; anything else is refused."""
+    header = ["Target Table Name", *ff.LOCATION_HEADERS, "Incremental_Load_Type"]
+    _workbook(tmp_path / "bronze_postgres_edge_master.xlsx", {"s": [header, ["units", *EDGE, " Full "], ["notes", *EDGE, None]]})
+    rows = ff.read("postgres", "incremental", folder=tmp_path, log=LOG)
+    assert rows["units"].full_load and not rows["notes"].full_load
+    _workbook(tmp_path / "bronze_postgres_edge_master.xlsx", {"s": [header, ["units", *EDGE, "historical"]]})
+    with pytest.raises(ValueError, match="is not incremental or full"):
+        ff.read("postgres", "incremental", folder=tmp_path, log=LOG)
+
+
 def test_source_and_target_key_cells_naming_different_columns_are_refused(tmp_path):
     _workbook(tmp_path / "bronze_postgres_edge_master.xlsx", {"s": [
         KEY_EXCLUDE_HEADER, ["units", *EDGE, None, None, "id", "unit_id", None, None]]})

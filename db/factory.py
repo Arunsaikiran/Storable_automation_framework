@@ -28,8 +28,9 @@ def get_database(db_type,BASE_DIR,env):
         password = postgres['password']
         db = Postgres(dbname=dbname,host=host,user=user,password=password,port=5432)
 
-    elif db_type == 'mssql':
-        mssqlserver = file['mssql']
+    # CHANGE: YAML generation (04/12/2026). mssql_molo (Molo, --layer_type bronze_mssql_molo) reuses the SQL Server connector.
+    elif db_type in ('mssql', 'mssql_molo'):
+        mssqlserver = file[db_type]
         driver = mssqlserver['driver']
         server = mssqlserver['server']
         database = mssqlserver['database']

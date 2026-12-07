@@ -28,6 +28,8 @@ lower case, with a trailing dot ignored. One row per table:
   source_incremental_column      the source column --run_type incremental windows on, e.g. updated_at, dupdated
   target_incremental_column      the target column it windows on (the validators' freshness check and window read it too).
                                  Either one blank: the table's incremental data and count FAIL.
+  incremental_load_type          incremental (or blank): an incremental run compares the window. full: it compares the whole
+                                 table, with no window and no freshness check. CHANGE: YAML generation (07/12/2026).
   source_key_columns             the key, comma separated, when the table has no primary key or it should not be used (optional)
   target_key_columns             the same key on the target (optional); when both are filled they must name the same columns
   source_exclude_columns         source columns left out of the comparison, comma separated (optional), e.g. uts on SQL Server
@@ -114,7 +116,8 @@ FOLDER = Path(__file__).resolve().parent / "master_files"
 # CHANGE: YAML generation (17/11/2026). Each --layer_type and its engine (the db_rules.RULES key: creds block, exclusions section,
 # the YAML's source:). The layer is bronze_<engine>_<application> so a user can tell the application from the name. A new layer
 # is one line here, and its workbook is <layer>_master.xlsx in master_files/.
-LAYERS = {"bronze_postgres_edge": "postgres", "bronze_mssql_sitelink": "mssql", "bronze_mysql_crm": "mysql_crm",
+LAYERS = {"bronze_postgres_edge": "postgres", "bronze_mssql_sitelink": "mssql", "bronze_mssql_molo": "mssql_molo",
+          "bronze_mysql_crm": "mysql_crm",
           "bronze_mysql_ess": "mysql_ess", "bronze_mysql_marketplace": "mysql_marketplace",
           "bronze_newbook_common": "newbook_common", "bronze_newbook_corporation": "newbook_corporation",
           "bronze_newbook_instances": "newbook_instances", "bronze_newbook_login": "newbook_login"}
@@ -139,6 +142,7 @@ EXCLUDE_HEADERS = ("source_exclude_columns", "target_exclude_columns")
 CASE_HEADER, ACTIVE_HEADER = "case_insensitive_columns", "active"
 # CHANGE: YAML generation (02/12/2026). Fivetran sync mode -> the Snowflake target's row rule. Blank is history, as before.
 SYNC_MODE_HEADER = "fivetran_sync_mode"
+LOAD_TYPE_HEADER = "incremental_load_type"   # CHANGE: YAML generation (07/12/2026). incremental (blank) or full
 SYNC_MODE_FILTERS = {"history": FIVETRAN_FILTER, "soft delete": "_FIVETRAN_DELETED = FALSE", "live": None}
 
 
@@ -153,7 +157,7 @@ OLD_HEADERS = {"historical filter to apply": "Historical Source Filter and Histo
                "incremental_column": "source_incremental_column and target_incremental_column",
                "key_columns": "source_key_columns and target_key_columns",
                "exclude_columns": "source_exclude_columns and target_exclude_columns"}
-SCHEMA_SHEETS = {"mssql": "MSSQL schema mapping", "postgres": "Postgres schema mapping",
+SCHEMA_SHEETS = {"mssql": "MSSQL schema mapping", "mssql_molo": "MSSQL schema mapping", "postgres": "Postgres schema mapping",
                  "mysql_crm": "MySQL schema mapping", "mysql_ess": "MySQL schema mapping",
                  "mysql_marketplace": "MySQL schema mapping",
                  "newbook_common": "Newbook schema mapping", "newbook_corporation": "Newbook schema mapping",
@@ -200,6 +204,7 @@ class Row:
     target_table: str = ""   # CHANGE: YAML generation. The Target Table Name cell; table is the source name
     rule: TableRule = field(default_factory=TableRule)
     active: bool = True    # the active cell is yes: part of --tables all
+    full_load: bool = False   # CHANGE: YAML generation (07/12/2026). incremental_load_type full: no incremental window
 
 
 def names(text) -> list:
@@ -504,11 +509,14 @@ def read(source_type, run_type, folder=None, log=None) -> dict:
                              f"paired by name, so both must name the same key")
         source_exclude, target_exclude = (set(names(cell(position.get(header)))) for header in EXCLUDE_HEADERS)
         rule = sync_mode_rule(cell(position.get(SYNC_MODE_HEADER)), label)
+        load_type = cell(position.get(LOAD_TYPE_HEADER)).lower() or "incremental"
+        if load_type not in ("incremental", "full"):
+            raise ValueError(f"{label}: incremental_load_type {load_type!r} is not incremental or full")
         found[table] = Row(table, location, *statements, label,
                            *(cell(position.get(header)) for header in INCREMENTAL_HEADERS), target_table,
                            TableRule(source_key or target_key or None, source_exclude, target_exclude,
                                      set(names(cell(position.get(CASE_HEADER)))), rule),
-                           cell(position.get(ACTIVE_HEADER)).lower() == "yes")
+                           cell(position.get(ACTIVE_HEADER)).lower() == "yes", load_type == "full")
     log.info("Filter workbook %s: %d table(s) for %s", name, len(found), label_of)
     return found
 
