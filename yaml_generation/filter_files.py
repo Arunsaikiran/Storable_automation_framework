@@ -144,6 +144,13 @@ CASE_HEADER, ACTIVE_HEADER = "case_insensitive_columns", "active"
 SYNC_MODE_HEADER = "fivetran_sync_mode"
 LOAD_TYPE_HEADER = "incremental_load_type"   # CHANGE: YAML generation (07/12/2026). incremental (blank) or full
 SYNC_MODE_FILTERS = {"history": FIVETRAN_FILTER, "soft delete": "_FIVETRAN_DELETED = FALSE", "live": None}
+# CHANGE: YAML generation (07/12/2026). --environment -> the {env} value, shared with utils/utility.py so both fill it alike.
+ENV_TOKENS = {"dev": "DEV", "stg": "STG", "qat": "QAT", "prod": "PRD", "local": "DEV"}  # local is DEV, as in the validators
+
+
+def fill_env(text, environment):
+    """text with {env} (any case) filled for the environment, e.g. AWS{env}_DEVT5000_DBO -> AWSDEV_DEVT5000_DBO. Non-text is kept."""
+    return re.sub(r"\{env\}", ENV_TOKENS.get(str(environment).lower(), "DEV"), text, flags=re.I) if isinstance(text, str) else text
 
 
 def sync_mode_rule(text, label="fivetran_sync_mode"):
@@ -457,10 +464,12 @@ def read(source_type, run_type, folder=None, log=None) -> dict:
         if at is None:
             log.warning("Filter workbook %s has no '%s' column, so that side gets no %s filter", name, header, run_type)
     found, first = {}, {}
+    locations = {}   # CHANGE: YAML generation (07/12/2026). Location cells compared in lower case: 'Edge' and 'edge' are one group.
     for number, values in rows:
         def cell(index):
             value = values[index] if index is not None and index < len(values) else None
-            return str(value).strip() if value is not None and str(value).strip() else ""
+            # CHANGE: YAML generation (07/12/2026). {ENV} or {Env} is written {env}, the one spelling the validators fill.
+            return re.sub(r"\{env\}", ENV_PLACEHOLDER, str(value).strip(), flags=re.I) if value is not None and str(value).strip() else ""
 
         # CHANGE: YAML generation. Both names come from the row: Source Table Name (blank: the target name) and
         # Target Table Name. The row is keyed by the source name.
@@ -500,6 +509,7 @@ def read(source_type, run_type, folder=None, log=None) -> dict:
         first[table.lower()] = label
         location = Location(cell(position["source_application"]), source_type, source_database, source_schema,
                             target_database, target_schema, target_type)
+        location = locations.setdefault(tuple(str(value).lower() for value in vars(location).values()), location)
         # The filter cells keep their line breaks (cell() would only trim them).
         statements = [str(values[at]) if at is not None and at < len(values) and values[at] is not None else ""
                       for at in filter_at]
@@ -603,7 +613,8 @@ def _side(text, row, side, modes=None):
                       f"'{statement_table.group(1) if statement_table else '?'}', not '{row.table}'")
     condition = convert(statement, where.source_type, where.source_schema, where.target_database, where.target_schema,
                         where.source_database, where.target_type, modes)[side]
-    return check_filter(condition, row.label, placeholders=bool(side))
+    # CHANGE: YAML generation (07/12/2026). {env} allowed on both sides: a source database or schema may hold it too.
+    return check_filter(condition, row.label, placeholders=True)
 
 
 def filters(rows: dict, log=None) -> dict:
