@@ -176,7 +176,7 @@ def validate_data(ctx):
 
                         if sync_date is not None:
                             logger.info("Updating control table")
-                            update_control_table(control_table_path,target_table_name,layer[0],'data',sync_date)
+                            update_control_table(control_table_path,target_table_name,layer[0],'data',sync_date,environment)
 
                     else:
                         logger.info("Match/Mismatch: Mismatch")
