@@ -617,13 +617,15 @@ def _side(text, row, side, modes=None):
     return check_filter(condition, row.label, placeholders=True)
 
 
-def filters(rows: dict, log=None) -> dict:
+def filters(rows: dict, log=None, all_rows: dict = None) -> dict:
     """{table: (source_where, target_where)} from each row's filter cells; a table not in it (empty cells) is loaded in full.
     CHANGE: YAML generation. A refused cell maps the table to its Refused error, so the table FAILS."""
     log = log or logging.getLogger(__name__)
     found = {}
     # CHANGE: YAML generation (02/12/2026). Every row's sync-mode rule, by source and target name, for the join sub-selects.
-    modes = {name.lower(): row.rule.target_active for row in rows.values() for name in (row.table, row.target_table or row.table)}
+    # CHANGE: YAML generation (11/12/2026). Modes from all_rows (every master row), so a joined table not requested keeps its mode.
+    modes = {name.lower(): row.rule.target_active for row in (all_rows or rows).values()
+             for name in (row.table, row.target_table or row.table)}
     for table, row in rows.items():
         try:
             source_where = _side(row.source_statement, row, 0, modes)

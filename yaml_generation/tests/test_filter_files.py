@@ -274,6 +274,9 @@ def test_each_join_sub_select_uses_the_joined_tables_own_sync_mode_and_a_table_w
     found = ff.filters(read, log=LOG)
     assert '"FACILITIES" WHERE company_id in (137) AND _FIVETRAN_DELETED = FALSE)' in found["events"][1]
     assert '"TENANTS" WHERE company_id in (137) AND _FIVETRAN_ACTIVE = TRUE)' in found["notes"][1]
+    # Only events requested (--tables events): facilities keeps its soft delete mode from all_rows (leads_unit_amenities bug).
+    alone = ff.filters({"events": read["events"]}, log=LOG, all_rows=read)
+    assert '"FACILITIES" WHERE company_id in (137) AND _FIVETRAN_DELETED = FALSE)' in alone["events"][1]
     _workbook(tmp_path / "bronze_postgres_edge_master.xlsx", {"s": [[*HEADER, "fivetran_sync_mode"], [*rows[0][:-1], "append"]]})
     with pytest.raises(ValueError, match="fivetran_sync_mode"):
         ff.read("postgres", "historical", folder=tmp_path, log=LOG)
