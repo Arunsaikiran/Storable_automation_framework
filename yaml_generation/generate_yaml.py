@@ -459,7 +459,9 @@ def run_for_validation(layer_type, tables, environment, run_type, data_validatio
                          f"Check creds/{environment}.yaml.") from exc
 
     # Row filters from the same rows, for this run type. Only the requested tables, so the log names no other table.
-    file_filters = (filter_files.filters({table: rows[table] for group in by_location.values() for table in group}, log=log)
+    # CHANGE: YAML generation (11/12/2026). all_rows: joined tables' sync modes from every row, not only the requested ones.
+    file_filters = (filter_files.filters({table: rows[table] for group in by_location.values() for table in group}, log=log,
+                                         all_rows=rows)
                     if use_filter_files else None)
 
     stamp = datetime.now().isoformat(timespec="seconds")
