@@ -1,27 +1,32 @@
 from db.base import Database
-import pandas as pd
+import awswrangler as wr
 import boto3
 import time
+import pandas as pd
 
 
 class Athena(Database):
-    def __init__(self,PROFILE,AWS_REGION,ATHENA_DB,ATHENA_OUTPUT):
+    def __init__(self, PROFILE, AWS_REGION, ATHENA_DB, ATHENA_OUTPUT):
         self.PROFILE = PROFILE
         self.AWS_REGION = AWS_REGION
         self.ATHENA_DB = ATHENA_DB
         self.ATHENA_OUTPUT = ATHENA_OUTPUT
+        self._session = None
 
     def connect(self):
-        session = boto3.Session(profile_name=self.PROFILE, region_name=self.AWS_REGION)
-        athena = session.client("athena")
-        return athena
-    
+        if self._session is None:
+            self._session = boto3.Session(profile_name=self.PROFILE, region_name=self.AWS_REGION)
+        return self._session
+
     def execute_query(self, query):
-        athena = self.connect()
+        session = self.connect()
+        athena = session.client("athena")
+
         response = athena.start_query_execution(
-        QueryString=query,
-        QueryExecutionContext={"Database": self.ATHENA_DB},
-        ResultConfiguration={"OutputLocation": self.ATHENA_OUTPUT},)
+            QueryString=query,
+            QueryExecutionContext={"Database": self.ATHENA_DB},
+            ResultConfiguration={"OutputLocation": self.ATHENA_OUTPUT},
+        )
 
         query_execution_id = response["QueryExecutionId"]
 
@@ -37,15 +42,30 @@ class Athena(Database):
             reason = status["QueryExecution"]["Status"].get("StateChangeReason", "No details")
             raise Exception(f"Query failed: {state} — {reason}")
 
+        # Get the EXACT result file path (not a folder/prefix)
+        s3_path = status["QueryExecution"]["ResultConfiguration"]["OutputLocation"]
+        try:
+            df = wr.s3.read_csv(s3_path, boto3_session=session,dtype=str)
+        except UnicodeDecodeError:
+            # Fallback: fetch raw bytes ourselves and decode leniently
+            import io
+            s3 = session.client("s3")
+            bucket, key = s3_path.replace("s3://", "").split("/", 1)
+            obj = s3.get_object(Bucket=bucket, Key=key)
+            raw_bytes = obj["Body"].read()
 
-        # Fetch result
-        results = athena.get_query_results(QueryExecutionId=query_execution_id)
-        column_info = results["ResultSet"]["ResultSetMetadata"]["ColumnInfo"]
-        col_names = [col["Name"] for col in column_info]
+            # Try a few common encodings before giving up
+            for enc in ["utf-8-sig", "latin-1", "cp1252"]:
+                try:
+                    text = raw_bytes.decode(enc)
+                    df = pd.read_csv(io.StringIO(text))
+                    break
+                except UnicodeDecodeError:
+                    continue
+            else:
+                raise
 
-        rows = []
-        for row in results["ResultSet"]["Rows"][1:]:  # skip header
-            values = [c.get("VarCharValue", None) for c in row["Data"]]
-            rows.append(values)
+        return df
 
-        return pd.DataFrame(rows, columns=col_names)
+    def close(self):
+        self._session = None

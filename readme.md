@@ -1,563 +1,262 @@
-# Data Validation Framework
+# Storable Data Validation Framework
 
-## Overview
+A command-line framework that validates data migrated between systems (Postgres / MSSQL → Snowflake, plus report-level checks on Snowflake/Athena/Redshift). It runs YAML-defined SQL on a **source** and a **target**, compares the results, and writes PASS/FAIL summaries and mismatch details to Excel/CSV.
 
-The Data Validation Framework performs automated validation between source and target database systems across different data layers.
+## Contents
+1. [Architecture](#1-architecture)
+2. [Setup](#2-setup)
+3. [Commands](#3-commands)
+4. [Configuration (YAML)](#4-configuration-yaml)
+5. [Output](#5-output)
+6. [Exit codes](#6-exit-codes)
+---
 
-The framework supports the following validation types:
+## 1. Architecture
 
-- Count validation
-- Data validation
+### Layout
 
-Supported data layers:
+```
+Storable_automation_framework/
+├── main.py                      # Entry point: parse args → build paths → run validators → exit code
+├── utils/
+│   └── utility.py               # CLI parsing, run-id, config/output path resolution,
+│                                #   logger, summary writers, DataContext dataclass
+├── validators/                  # One module per validation type; each exposes validate(ctx)
+│   ├── schema_validation.py     #   -> (failure_count, system_error)
+│   ├── count_validation.py
+│   ├── data_validation.py
+│   └── integrity_check.py
+├── db/                          # Connector layer
+│   ├── base.py                  #   abstract Database: connect / execute_query / close
+│   ├── factory.py               #   get_database(type, BASE_DIR, env) – cached per (type, env)
+│   └── postgres.py, mssqlserver.py, snowflake.py, redshift.py, athena.py
+├── config/                      # (gitignored) YAML test definitions
+│   ├── historical/<layer>/...   #   full-load runs
+│   └── incremental/<layer>/...  #   date-ranged runs
+├── creds/<env>.yaml             # (gitignored) DB credentials per environment
+└── output/                      # (gitignored) results, one folder per run
+```
 
-- Bronze
-- Silver
-- Gold
-- Reporting
+### Execution flow
 
-Supported database systems:
+```
+python main.py <args>
+   │
+   ├─ parse_arguments()                 validates flag combinations (argparse)
+   ├─ get_config_output_paths()         resolves YAML files + creates output dirs
+   ├─ DataContext(...)                  single object handed to every validator
+   │
+   ├─ for each enabled validator (schema → count → data [+ integrity]):
+   │     validate(ctx)
+   │       ├─ load YAML → pick tables
+   │       └─ per table / per validation:
+   │            get_database(source).execute_query(sourcequery)
+   │            get_database(target).execute_query(targetquery)
+   │            compare → PASS/FAIL → write summary (+ mismatch file)
+   │            any exception → table marked FAIL, error captured, run continues
+   │
+   ├─ close_all_databases()
+   └─ sys.exit(1 if system_error else 0)
+```
 
-- PostgreSQL
-- Microsoft SQL Server
-- Snowflake
+Connections are cached per `(db_type, environment)` so each database is opened once per run and closed at the end.
 
+### Validation types
 
-The framework compares source and target query results and generates summary files and mismatch reports.
+| Validator | Flag | Config file(s) | What it does |
+|---|---|---|---|
+| **Schema** | `--schema_validation yes` | one `schema_validation.yaml` per layer | Compares `information_schema`-style column metadata: columns missing in source/target, data-type mapping (`datatype_map`), datetime precision, integer precision, character length. Target being *wider* than source is a PASS with `warning=Yes`. |
+| **Count** | `--count_validation yes` | one `<layer>.yaml` per layer | Runs both queries; each must return a single value named `source_row_count` / `target_row_count`. PASS if equal. |
+| **Data** | `--data_validation yes` | one YAML per table | Loads both result sets as strings, indexes on `sourcecolumn`/`targetcolumn` (comma-separated for composite keys), sorts, and does a full `DataFrame.equals()`. On mismatch it writes missing-in-source, missing-in-target and per-column differences. |
+| **Integrity** | `--integrity_check yes` | `sanity/<pack>/integrity_check/*.yaml` | Runs one query that is expected to return **0 rows**. Any row returned = FAIL, and the offending rows are saved to CSV. |
+
+"Sum", "avg", "distinct" etc. report tests are not separate code paths – they are `data_validation` entries whose SQL aggregates differently.
+
+### Layers
+
+| `--layer_type` | Supports | Notes |
+|---|---|---|
+| `bronze_postgres_edge` | schema, count, data | Postgres → Snowflake bronze |
+| `bronze_mssql_sitelink` | schema, count, data | MSSQL → Snowflake bronze |
+| `silver` | count, data | Requires `{env}` placeholders in queries |
+| `reports` | data only | Requires `--report_pack` |
+| `sanity` | integrity (+ data) | Requires `--report_pack` |
+| `gold` | – | Accepted by argparse but **not implemented** |
+
+Report packs: `emanagement`, `smanagement`, `egrowth`, `sgrowth`, `eperformance`, `sperformance`. Packs with YAML on disk today: `emanagement`, `egrowth`, `eperformance`.
+
+### Supported connectors
+
+`source:` / `target:` in a YAML must be exactly one of `postgres`, `mssql`, `athena`, `snowflake`, `redshift`. Anything else (e.g. `postgresql`, `sqlserver`) raises `ValueError: Unsupported database`.
 
 ---
 
-## Features
+## 2. Setup
 
-### Count Validation
-
-Count validation compares the number of records available in the source and target systems.
-
-Example query:
-
-```sql
-SELECT COUNT(*)
-FROM customer;
+```powershell
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
 ```
 
-Validation result:
+Requirements: `pyyaml, pyodbc, psycopg2-binary, pandas, boto3, snowflake-connector-python, redshift_connector, awswrangler, openpyxl, certifi`.
+MSSQL also needs the **ODBC Driver 18 for SQL Server** installed on the machine.
 
-- PASS when the source and target counts match
-- FAIL when the source and target counts do not match
+### Credentials – `creds/<environment>.yaml`
 
-### Data Validation
+Expected keys per connector (only the ones your YAMLs use need to be present):
 
-Data validation compares the actual records returned by the source and target queries.
-
-```sql
-SELECT CorpID, CustomerName, Status FROM customer;
+```yaml
+postgres:  { dbname, user, password, host, port }
+mssql:     { driver, server, database, uid, pwd }
+athena:    { profile, aws_region, athena_db, athena_output }
+snowflake: { snowflake_account, snowflake_user, snowflake_role, externalbrowser,
+             snowflake_database, snowflake_schema, snowflake_warehouse }
+redshift:  { redshift_host, redshift_port, redshift_database, redshift_user, redshift_password }
 ```
 
-Validation result:
-
-- PASS when the source and target datasets are identical
-- FAIL when differences are detected
-
-When a mismatch is found, the framework generates a CSV file containing the differences.
+- Files on disk today: `dev`, `stg`, `uat`, `prod`, `local`. Note `--environment` accepts `dev, stg, qat, prod, local` – **`qat` has no creds file** and `uat` is not an accepted value.
+- Snowflake uses SSO (`externalbrowser`): a browser window opens on first connect.
+- Athena uses an AWS CLI profile (`profile:`) – it must be logged in already.
+- Never commit `creds/`; it is gitignored.
 
 ---
 
-## Project Structure
+## 3. Commands
 
-```text
-project/
-|
-|-- config/
-|   |-- count_validation/
-|   |-- data_validation/
-|
-|-- db/
-|   |-- base.py
-|   |-- factory.py
-|   |-- postgres.py
-|   |-- mssqlserver.py
-|
-|-- creds/
-|    |--dev.yaml
-|    |--uat.yaml
-|    |--prod.yaml
-|
-|-- output/
-|
-|-- utils/
-|   |-- utility.py
-|
-|-- main.py
-|-- README.md
+### Arguments
+
+| Argument | Required | Values | Notes |
+|---|---|---|---|
+| `--layer_type` | yes | `bronze_postgres_edge bronze_mssql_sitelink silver gold reports sanity` | |
+| `--tables` | yes | one or more names, or `all` | Names must match keys in the YAML (`all` runs every table) |
+| `--schema_validation` | yes | `yes` / `no` | |
+| `--count_validation` | yes | `yes` / `no` | |
+| `--data_validation` | yes | `yes` / `no` | |
+| `--integrity_check` | no (default `no`) | `yes` / `no` | |
+| `--environment` | yes | `dev stg qat prod local` | Selects `creds/<env>.yaml` and fills `{env}` in queries |
+| `--report_pack` | for `reports`/`sanity` only | see above | Rejected for other layers |
+| `--run_type` | no (default `historical`) | `historical` / `incremental` | Picks `config/historical` or `config/incremental` |
+
+### Examples
+
+```powershell
+# Bronze Postgres – everything, all tables
+python main.py --layer_type bronze_postgres_edge --tables all `
+  --schema_validation yes --count_validation yes --data_validation yes --environment dev
+
+# Bronze MSSQL – only specific tables, data check only
+python main.py --layer_type bronze_mssql_sitelink --tables Sites Units Tenants `
+  --schema_validation no --count_validation no --data_validation yes --environment dev
+
+# Bronze Postgres – schema check only
+python main.py --layer_type bronze_postgres_edge --tables all `
+  --schema_validation yes --count_validation no --data_validation no --environment dev
+
+# Silver[WIP]
+python main.py --layer_type silver --tables all `
+  --schema_validation no --count_validation yes --data_validation yes --environment dev
+
+# Reports (data validation only)
+python main.py --layer_type reports --report_pack emanagement --tables all `
+  --schema_validation no --count_validation no --data_validation yes --environment dev
+
+# Sanity / integrity checks
+python main.py --layer_type sanity --report_pack egrowth --tables all `
+  --schema_validation no --count_validation no --data_validation no `
+  --integrity_check yes --environment dev
 ```
+
+Use `python main.py -h` for the built-in help.
 
 ---
 
-## Prerequisites
+## 4. Configuration (YAML)
 
-Make sure Python is installed and available from the command line.
+Path convention: `config/<run_type>/<layer>/<validation>/...`
 
-The framework requires the following Python packages:
+| Validation | Path |
+|---|---|
+| schema | `config/<run_type>/<layer>/schema_validation/schema_validation.yaml` |
+| count | `config/<run_type>/<layer>/count_validation/<layer>.yaml` |
+| data | `config/<run_type>/<layer>/data_validation/<table>.yaml` |
+| reports data | `config/<run_type>/reports/<pack>/data_validation/<table>.yaml` |
+| integrity | `config/<run_type>/sanity/<pack>/integrity_check/<test>.yaml` |
 
-```text
-pandas
-PyYAML
-pyodbc
-psycopg2
-```
-
-Install the required packages using:
-
-```bash
-python -m pip install pandas PyYAML pyodbc psycopg2-binary
-```
-
-For Microsoft SQL Server connections, the appropriate Microsoft ODBC driver must also be installed on the machine.
-
----
-
-## Command-Line Arguments
-
-### layer_type
-
-Specifies the data layer that must be validated.
-
-Example:
-
-```bash
---layer_type bronze
-```
-
-Allowed values:
-
-```text
-bronze
-silver
-gold
-reporting
-```
-
-### tables
-
-Specifies the tables that must be validated.
-
-Validate one table:
-
-```bash
---tables Customer
-```
-
-Validate multiple tables:
-
-```bash
---tables Customer Product Sales
-```
-
-Validate all tables available in the configuration:
-
-```bash
---tables all
-```
-
-### count_validation
-
-Enables or disables count validation.
-
-Example:
-
-```bash
---count_validation yes
-```
-
-Allowed values:
-
-```text
-yes
-no
-```
-
-### data_validation
-
-Enables or disables data validation.
-
-Example:
-
-```bash
---data_validation yes
-```
-
-Allowed values:
-
-```text
-yes
-no
-```
-
----
-
-## Execution Examples
-
-The following examples use Windows Command Prompt syntax.
-
-### Run Count Validation Only
-
-```bat
-python main.py 
-  --layer_type bronze 
-  --tables all 
-  --count_validation yes 
-  --data_validation no
-```
-
-The same command can be entered on a single line:
-
-```bat
-python main.py --layer_type bronze --tables all --count_validation yes --data_validation no
-```
-
-### Run Data Validation Only
-
-```bat
-python main.py 
-  --layer_type bronze 
-  --tables all 
-  --count_validation no 
-  --data_validation yes
-```
-
-### Run Both Validations
-
-```bat
-python main.py 
-  --layer_type bronze 
-  --tables all 
-  --count_validation yes 
-  --data_validation yes
-```
-
-### Validate Selected Tables
-
-```bat
-python main.py 
-  --layer_type silver 
-  --tables Customer Product 
-  --count_validation yes 
-  --data_validation yes
-```
-
----
-
-## Configuration File Structure
-
-The validation configuration is stored in YAML files.
-
-### Count Validation Configuration
+**Count / data validation:**
 
 ```yaml
 tables:
-  Customer:
+  account_codes:
     validations:
-      count_validation:
+      data_validation:            # key is free text; it becomes validation_performed
         source: postgres
-        sourcequery: "SELECT COUNT(*) FROM customer"
-        target: sqlserver
-        targetquery: "SELECT COUNT(*) FROM customer"
-        source_table_name: customer
-        target_table_name: customer
+        source_table_name: account_codes
+        sourcequery: |
+          SELECT ... FROM public.account_codes
+        sourcecolumn: id          # key column(s), comma-separated for composite keys
+        target: snowflake
+        target_table_name: account_codes
+        targetquery: |
+          SELECT ... FROM {env}_EDGE_BRONZE.STOREDGE_FMS_PUBLIC.ACCOUNT_CODES
+        targetcolumn: id
 ```
 
-### Data Validation Configuration
+Count validation queries must return one column each: `source_row_count` and `target_row_count`.
 
-Specify the required columns explicitly in the source and target queries.
+**Placeholders in queries** (filled by `str.format`): `{env}` → `DEV` / `STG` / `QAT` / `PRD`; `{schema_env}` → `DEV` / `STAGING` / `QAT` / `PRD` (data validation). Because of this, **literal `{` `}` in SQL must be doubled** (`{{ }}`).
 
-```yaml
-tables:
-  Customer:
-    validations:
-      data_validation:
-        source: postgres
-        sourcequery: "SELECT CorpID, CustomerName, Status FROM customer"
-        target: sqlserver
-        targetquery: "SELECT CorpID, CustomerName, Status FROM customer"
-        sourcecolumn: CorpID
-        targetcolumn: CorpID
-        source_table_name: customer
-        target_table_name: customer
-```
+**Integrity check:** `tables.<name>.validation.integrity_check` with `source`, `query`, `summary`, `testcase`.
 
-Both queries should return compatible columns in the same order and with compatible data types.
+**Schema validation:** one block with `source`, `target`, `sourcequery`, `targetquery` (both use `{table_name}`), `datatype_map` (source type → expected target type), and `tables.<table>.source_column_exclusion / target_column_exclusion`.
+
+**Incremental runs** fill `:start_time` and `:end_time` in both queries from the control table and the Fivetran sync dates.
 
 ---
 
-## Validation Process
+## 5. Output
 
-The framework performs the following steps:
-
-1. Reads the command-line arguments.
-2. Generates a unique run ID.
-3. Identifies the required validation directories.
-4. Loads the appropriate YAML configuration files.
-5. Creates source and target database connections.
-6. Executes the configured source and target queries.
-7. Compares the query results.
-8. Generates a validation summary.
-9. Generates a mismatch report when required.
-10. Returns the appropriate process exit code.
-
----
-
-## Output Files
-
-### Summary Report
-
-A summary report is generated for each validation.
-
-The summary can contain:
-
-- Run date and time
-- Run ID
-- Validation type
-- Source system
-- Source table name
-- Target system
-- Target table name
-- Source row count
-- Target row count
-- Validation status
-- Mismatch file path
-
-### Mismatch Report
-
-A mismatch report is generated when data validation fails.
-
-Example filename:
-
-```text
-Customer_data_validation_result_RUN_ID.csv
+```
+output/<layer>/validation_<run_id>/                       (reports/sanity: output/<layer>/<pack>/validation_<run_id>/)
+├── validation_<run_id>.log                               full DEBUG log of the run
+├── schema_validation_<run_id>/
+│     schema_validation_result_summary.xlsx               summary + sheets for each failing check type
+├── count_validation_<run_id>/
+│     count_validation_summary.csv
+│     <table>_result.xlsx           (one "<table>_summary" sheet)
+├── data_validation_<run_id>/
+│     <validation>_result_summary.xlsx    (sheet "summary", all tables)
+│     <table>_result.xlsx                 summary sheet + mismatch sheets:
+│                                           <column>, column_counts, Missing_in_Source, Missing_in_Target
+└── integrity_check_<run_id>/
+      integrity_check_summary.csv
+      <table>_result.csv                (only when offending rows were found)
 ```
 
-The mismatch report contains column-level differences between common source and target records.
-
-The current implementation uses `CorpID` as the comparison index for data validation.
-
----
-
-## Validation Status
-
-### PASS
-
-A validation receives PASS status when the source and target results are equal.
-
-### FAIL
-
-A validation receives FAIL status when the source and target results are different.
-
-Validation failures are recorded in the summary output. They do not cause the program to return exit code 1.
+- `run_id` format: `YYYYMMDD_HHMMSS_ffffff`.
+- Mismatch sheets are capped at **2,000 rows** each; the true counts are in the summary (`missing_in_source`, `missing_in_target`, `mismatch_count`) and `column_counts`.
+- Summary columns include `status` (`PASS`/`FAIL`), `source_count`, `target_count`, timings and `error_message` (full traceback when a query/config error occurred).
 
 ---
 
-## Logging
+## 6. Exit codes
 
-The framework uses centralized logging.
+`main.py` itself only sets `0` or `1` (`sys.exit(1 if system_error else 0)`).
 
-The logs can include:
-
-- Validation start and completion
-- Run ID
-- Input parameters
-- Validation type
-- Configuration file path
-- Table name
-- Source and target queries
-- Source and target record counts
-- Validation result
-- Mismatch output path
-- Database errors
-- Unexpected errors
-
-Example log output:
-
-```text
-INFO - Validation job started
-INFO - Processing validation type: count_validation
-INFO - Processing table: Customer
-INFO - Match/Mismatch: Match
-WARNING - Validation failed for table=Customer validation=data_validation
-ERROR - Database or network error
-INFO - Validation job completed
-```
-
-When `exc_info=True` is used with the logger, the complete exception traceback is included in the log.
-
+| Code | Set by | Meaning |
+|---|---|---|
+| `0` | `main.py` | Run completed with no system error. **Data mismatches (FAIL) alone do not change the exit code** – they are only visible in the summary files and log (`Total failures: N`). |
+| `1` | `main.py` | A system error occurred: a validator crashed or any table raised an exception (DB/network error, bad YAML, missing creds, bad query, …). Also returned by Python when an exception is uncaught at startup (e.g. `--layer_type gold`). |
 ---
 
-## Exit Codes
+## 7. Expected errors
 
-### Exit Code 0
+### Argument errors (before any DB connection)
 
-The program returns exit code 0 when no database or network error occurs.
+| Message | Cause |
+|---|---|
+| `Only the parameter --data_validation = 'yes' is accepted.` | `reports` layer with count or schema = `yes` |
+| `--report_pack is required when --layer_type is 'sanity' or 'reports'.` | Missing pack |
+| `--report_pack is only allowed when --layer_type is 'sanity' or 'reports'.` | Pack given for another layer |
+| `--schema_validation 'yes' is only allowed when ... 'bronze_mssql_sitelink' or 'bronze_postgres_edge'.` | Intended: schema = yes on another layer.  |
 
-This includes the following situations:
-
-- All validations pass
-- A count mismatch is found
-- A data mismatch is found
-
-Validation mismatches are treated as validation results rather than application failures.
-
-### Exit Code 1
-
-The program returns exit code 1 when a database or network error is detected.
-
-Examples include:
-
-- Database server unavailable
-- Network connectivity failure
-- Invalid database credentials
-- Connection timeout
-- PostgreSQL connection failure
-- SQL Server connection failure
-
-The final exit logic is:
-
-```python
-sys.exit(1 if system_error else 0)
-```
-
----
-
-## Error Handling
-
-### Database and Network Errors
-
-Database-related exceptions are handled separately:
-
-```python
-except (pyodbc.Error, psycopg2.Error):
-    logger.error(
-        "Database/network error for table=%s validation=%s",
-        table_name,
-        validation_name,
-        exc_info=True
-    )
-    system_error = True
-    continue
-```
-
-These errors set `system_error` to `True` and cause the program to return exit code 1 after processing is complete.
-
-### Unexpected Errors
-
-Other exceptions are logged separately:
-
-```python
-except Exception:
-    logger.error(
-        "Unexpected error for table=%s validation=%s",
-        table_name,
-        validation_name,
-        exc_info=True
-    )
-    continue
-```
-
-The current implementation logs unexpected errors but does not set `system_error` to `True`.
-
----
-
-## Supported Databases
-
-### PostgreSQL
-
-PostgreSQL connectivity is implemented using:
-
-```python
-psycopg2
-```
-
-### Microsoft SQL Server
-
-Microsoft SQL Server connectivity is implemented using:
-
-```python
-pyodbc
-```
-
----
-
-## Validation Workflow
-
-```text
-Start
-  |
-  v
-Read command-line arguments
-  |
-  v
-Generate run ID
-  |
-  v
-Load validation configuration
-  |
-  v
-Connect to source database
-  |
-  v
-Execute source query
-  |
-  v
-Connect to target database
-  |
-  v
-Execute target query
-  |
-  v
-Compare source and target results
-  |
-  |-- Results match
-  |      |
-  |      v
-  |    Set status to PASS
-  |
-  |-- Results do not match
-         |
-         v
-       Set status to FAIL
-         |
-         v
-       Generate mismatch report
-  |
-  v
-Create validation summary
-  |
-  v
-Check for system errors
-  |
-  |-- System error detected: exit code 1
-  |
-  |-- No system error detected: exit code 0
-  |
-  v
-End
-```
-
----
-
-## Important Notes
-
-- The source and target queries should return matching column names and compatible data types.
-- Data validation currently uses `CorpID` as the record comparison key.
-- The required output directories must be available or created by the utility functions.
-- Database credentials should not be committed directly to source control.
-- Sensitive configuration files should be excluded using `.gitignore`.
-- The final `sys.exit` statement must remain outside all validation loops.
-
----
-
-## Author
-
-Arunsaikiran S
-
-## Version
-
-1.0
