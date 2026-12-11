@@ -38,6 +38,10 @@ def test_normalize_type_drops_lengths_and_case(raw, expected):
     (ATH, "tinyint", "integer"),
     (SNOW, "TIMESTAMP_NTZ", "timestamp"),
     (SNOW, "NUMBER", "integer"),
+    (PG, "double precision", "float"),
+    (MS, "real", "float"),
+    (RULES["mysql_ess"], "float", "float"),
+    (SNOW, "FLOAT", "float"),
 ])
 def test_kind_of_maps_each_database_type_to_its_kind(rules, dtype, kind):
     assert kind_of(dtype, rules) == kind
@@ -149,3 +153,10 @@ def test_schema_query_has_no_trailing_space_so_the_yaml_keeps_block_style():
 def test_an_engine_with_no_schema_query_is_refused():
     with pytest.raises(ValueError, match="Athena has no schema_query"):
         db_rules.schema_query(ATH, "glue_db")
+
+
+@pytest.mark.parametrize("source", SOURCE_TYPES)
+def test_every_source_writes_floats_as_snowflake_does(source):
+    """Snowflake FLOAT is written with 6 decimals, so every source must write its floats the same way."""
+    rules = RULES[source]
+    assert rules["float_types"] and rules["float"].endswith("(38,6))"), source

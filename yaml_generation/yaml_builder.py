@@ -310,6 +310,8 @@ def value_expression(column_sql: str, data_type: str, rules: dict, kind=None) ->
         return rules["trim"].format(c=column_sql)
     if kind == "money":
         return rules['money'].format(c=column_sql)
+    if kind == "float":
+        return rules["float"].format(c=column_sql)
     if kind == "array":
         return rules["array_json"].format(c=column_sql)
     if kind == "binary":
