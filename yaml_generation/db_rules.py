@@ -60,6 +60,9 @@ RULES = {
         "integer_types": {"integer", "bigint", "smallint"},
         "json_types": {"jsonb", "json", "hstore"},
         "array_json": "TO_JSON({c})",
+        # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals on both sides: 6.1 and 6.099999905 match.
+        "float_types": {"real", "double precision"},
+        "float": "CAST({c} AS NUMERIC(38,6))",
         "binary_types": {"bytea"},
         # CHANGE: YAML generation (03/12/2026). MD5 of the upper-case hex, as on Snowflake: a 10 KB bytea is 32 characters.
         "binary": "MD5(UPPER(ENCODE({c}, 'hex')))",
@@ -94,6 +97,9 @@ RULES = {
         "refused_types": {"timestamp"},
         "money_types": {"money"},
         "money": "CAST({c} AS DECIMAL(38,4))",
+        # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals on both sides: 6.1 and 6.099999905 match.
+        "float_types": {"float", "real"},
+        "float": "CAST({c} AS DECIMAL(38,6))",
         "schema_query": (
             "SELECT\n"
             "TABLE_NAME AS table_name,\n"
@@ -130,6 +136,9 @@ RULES = {
         "large_text_types": {"text", "tinytext", "mediumtext", "longtext"},
         "integer_types": {"int", "bigint", "smallint", "mediumint", "tinyint"},
         "json_types": {"json"},
+        # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals on both sides: 6.1 and 6.099999905 match.
+        "float_types": {"float", "double"},
+        "float": "CAST({c} AS DECIMAL(38,6))",
         "refused_types": set(),
         # MySQL's COLUMNS has no NUMERIC_PRECISION_RADIX. The validator does not read it, so NULL is selected in its place.
         "schema_query": (
@@ -167,6 +176,9 @@ RULES = {
         "large_text_types": {"text", "tinytext", "mediumtext", "longtext"},  # ESS uses text, mediumtext, longtext
         "integer_types": {"int", "bigint", "smallint", "mediumint","tinyint"},  # ESS uses int, bigint, tinyint
         "json_types": {"json"},                                     # used on ESS
+        # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals on both sides: 6.1 and 6.099999905 match.
+        "float_types": {"float", "double"},
+        "float": "CAST({c} AS DECIMAL(38,6))",
         "refused_types": set(),
         "schema_query": (
             "SELECT\n"
@@ -209,6 +221,9 @@ RULES = {
         "large_text_types": {"text", "tinytext", "mediumtext", "longtext"},
         "integer_types": {"int", "bigint", "smallint", "mediumint", "tinyint"},
         "json_types": {"json"},
+        # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals on both sides: 6.1 and 6.099999905 match.
+        "float_types": {"float", "double"},
+        "float": "CAST({c} AS DECIMAL(38,6))",
         # Snowflake prints BINARY as upper-case hex, as HEX() does.
         "binary_types": {"binary", "varbinary"},
         "binary": "MD5(HEX({c}))",   # CHANGE: YAML generation (03/12/2026). Hashed, as on Snowflake
@@ -252,6 +267,9 @@ RULES = {
         "text_types": {"varchar", "char"},
         "large_text_types": set(),
         "integer_types": {"integer", "bigint", "smallint", "tinyint"},
+        # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals on both sides: 6.1 and 6.099999905 match.
+        "float_types": {"real", "double"},
+        "float": "CAST({c} AS DECIMAL(38,6))",
         "refused_types": set(),
     },
     "redshift": {
@@ -271,6 +289,9 @@ RULES = {
         "text_types": {"character varying", "character", "text"},
         "large_text_types": set(),
         "integer_types": {"integer", "bigint", "smallint"},
+        # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals on both sides: 6.1 and 6.099999905 match.
+        "float_types": {"real", "double precision"},
+        "float": "CAST({c} AS NUMERIC(38,6))",
         "refused_types": set(),
     },
     # The target. Always Snowflake for now.
@@ -293,6 +314,9 @@ RULES = {
         # CHANGE: YAML generation (03/12/2026). MD5 of upper-case hex, whatever the session's BINARY_OUTPUT_FORMAT.
         "binary_types": {"binary"},
         "binary": "MD5(TO_VARCHAR({c}, 'HEX'))",
+        # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals, as every source writes them.
+        "float_types": {"float"},
+        "float": "CAST({c} AS NUMBER(38,6))",
         "refused_types": set(),
         "schema_query": (
             "SELECT\n"
@@ -324,6 +348,9 @@ RULES = {
         # CHANGE: YAML generation (03/12/2026). MD5 of upper-case hex, whatever the session's BINARY_OUTPUT_FORMAT.
         "binary_types": {"binary"},
         "binary": "MD5(TO_VARCHAR({c}, 'HEX'))",
+        # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals, as every source writes them.
+        "float_types": {"float"},
+        "float": "CAST({c} AS NUMBER(38,6))",
         "refused_types": set(),
         "schema_query": (
             "SELECT\n"
@@ -364,7 +391,7 @@ def normalize_type(dtype) -> str:
 
 
 def kind_of(dtype, rules) -> str:
-    """One of: boolean, timestamp, date, text, large_text, integer, json, array, money, binary, geometry, other.
+    """One of: boolean, timestamp, date, text, large_text, integer, json, array, money, float, binary, geometry, other.
 
     'json' columns are cast to text as they are, and the validator flattens them (json_columns in the YAML).
     'other' columns have no format rule. They are cast to text as they are, and the header warns about them.
@@ -388,6 +415,8 @@ def kind_of(dtype, rules) -> str:
         return "array"
     if t in rules.get("money_types", set()):   # CHANGE: only SQL Server defines money_types
         return "money"
+    if t in rules.get("float_types", set()):   # CHANGE: YAML generation (09/12/2026). fixed 6 decimals
+        return "float"
     if t in rules.get("binary_types", set()):   # PostgreSQL and MySQL Marketplace define binary_types
         return "binary"
     if t in rules.get("geometry_types", set()):   # only MySQL Marketplace: GeoJSON, flattened like json
