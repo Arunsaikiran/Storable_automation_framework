@@ -9,7 +9,7 @@ import argparse
 from dataclasses import dataclass, field
 import yaml
 import requests
-from utils.exceptions import NoNewDataError,NoNewSyncError
+from utils.exceptions import NoNewDataError,NoNewSyncError,FreshnessCheckError,NoSyncDates
 
 # CHANGE: YAML generation. The bronze layers that have YAML generation, filter workbooks and schema validation. Every layer
 # check below and in main.py reads this one tuple, so a new bronze layer (bronze_mysql_ess) is added here once, not at each check.
@@ -626,7 +626,7 @@ def data_context():
         masterfilepath: dict = field(default_factory=dict)
     return DataContext
 
-def check_freshness(source_conn,target_conn,source_table_name,target_table_name,control_table_path,layer_type,environment,threshold:int=2):
+def check_freshness(source_conn,target_conn,source_table_name,target_table_name,control_table_path,layer_type,environment,threshold:float=2):
     freshness_check = 'Fail'
     control_df = pd.read_excel(control_table_path, dtype=str)
     # CHANGE: YAML generation (07/12/2026). Headers matched in lower case, as the generator reads them.
@@ -645,10 +645,14 @@ def check_freshness(source_conn,target_conn,source_table_name,target_table_name,
     # source_incremental_column, target query uses target_incremental_column.
     source_incremental_column = filt_df['source_incremental_column'].iloc[0]
     target_incremental_column = filt_df['target_incremental_column'].iloc[0]
+    
+    if pd.isna(source_schema) or str(source_schema).strip().lower() in ('', 'nan'):
+        source_table_ref = f"{source_database}.{source_table_name}"
+    else:
+        source_table_ref = f"{source_database}.{source_schema}.{source_table_name}"
 
-    source_query = f"""
-    SELECT max({source_incremental_column}) as max_date from {source_database}.{source_schema}.{source_table_name}
-        """
+    source_query = f"SELECT max({source_incremental_column}) as max_date from {source_table_ref}"
+
     target_query = f"""
         SELECT max({target_incremental_column}) as max_date from {target_database}.{target_schema}.{target_table_name}
         """
@@ -664,13 +668,15 @@ def check_freshness(source_conn,target_conn,source_table_name,target_table_name,
     logger.info("Target date: %s",target_df['MAX_DATE'].iloc[0])
     hours = (source_df['max_date'] - target_df['MAX_DATE']).dt.total_seconds() / 3600
     value = hours.iloc[0]
-    logger.info("Hours: %.2f",value)
-    if value < threshold and value >= 0:
+    hours_msg = f"{value:.2f}"
+    logger.info(f"Hours: {hours_msg}")
+    if float(hours_msg) < threshold and value >= 0:
         freshness_check = 'Pass'
-    return freshness_check
+    return freshness_check,hours_msg,threshold
 
 def get_dates(validation,table_name,layer,target_conn,target_table_name,control_table_path,environment):
-    
+
+
     date_column = f'{environment}_data_validation_last_run_date' if validation == 'data' else f'{environment}_count_validation_last_run_date'
     control_df = pd.read_excel(control_table_path, dtype=str,sheet_name="Sheet1")
     # CHANGE: YAML generation (07/12/2026). Headers matched in lower case, as the generator reads them.
@@ -697,6 +703,8 @@ def get_dates(validation,table_name,layer,target_conn,target_table_name,control_
     if rows.empty:
         raise ValueError(f"No {date_column} found for table '{table_name.lower()}' in {control_table_path}; seed a value first")
     previous_sync_date = rows.iloc[0]
+    if previous_sync_date == 'nan':
+        raise NoSyncDates(f"No dates found in {date_column} for table '{table_name.lower()}' in {control_table_path}")
 
     # CHANGE: YAML generation (02/12/2026). The row rule follows the master's fivetran_sync_mode (soft delete and live tables
     # have no _FIVETRAN_ACTIVE, so the hard-coded rule failed there). Same rule as the generated YAML.
@@ -851,12 +859,10 @@ def update_control_table(file_location, table_name, layer, validation, sync_date
         control_df.columns = headers
         control_df.to_excel(writer, sheet_name="Sheet1", index=False)
 
-
-    
-
 def get_incremental_dates(base_dir,source_conn,target_conn,source_table_name,target_table_name,control_table_path,layer_type,environment,validation):
-    if check_freshness(source_conn,target_conn,source_table_name,target_table_name,control_table_path,layer_type,environment) == "Fail":
-        raise RuntimeError(f"Freshness check failed for {target_table_name}")
+    freshness_check,value,threshold = check_freshness(source_conn,target_conn,source_table_name,target_table_name,control_table_path,layer_type,environment)
+    if freshness_check == "Fail":
+        raise FreshnessCheckError(f"Freshness check failed for table: {target_table_name}|Table value(hours):{value}|Threshold(hours):{threshold}")
     return get_dates(validation,target_table_name,layer_type,target_conn,target_table_name,control_table_path,environment)
 
 def get_api_creds(path, layer):
