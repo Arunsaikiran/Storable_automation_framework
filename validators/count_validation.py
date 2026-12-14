@@ -1,7 +1,7 @@
 import yaml
 from db.factory import get_database
 from utils.utility import get_logger,get_incremental_dates,update_control_table,get_max_sync_date
-from utils.exceptions import NoNewDataError,NoNewSyncError
+from utils.exceptions import NoNewDataError,NoNewSyncError,FreshnessCheckError,NoSyncDates
 from datetime import datetime
 import time
 import pyodbc
@@ -211,12 +211,32 @@ def validate_count(ctx):
                         #     update_control_table(control_table_path,target_table_name,layer[0],'count',sync_date)
                         print("+"*100)
 
-                except NoNewSyncError as e:
+                except NoSyncDates as e:
+                    error_message = e
                     logger.info("Skipping table=%s validation=%s: %s", table_name, validation_name, e)
+                    status = "FAIL"
+                    create_summary_count(run_at,run_id,validation_name,source_table_name,source,target_table_name,target,status,output_path,error_message=error_message,layer_type=layer[0])
+                    continue
+
+                except FreshnessCheckError as e:
+                    error_message = e
+                    logger.info("Skipping table=%s validation=%s: %s", table_name, validation_name, e)
+                    status = "FAIL"
+                    create_summary_count(run_at,run_id,validation_name,source_table_name,source,target_table_name,target,status,output_path,error_message=error_message,layer_type=layer[0])
+                    continue
+
+                except NoNewSyncError as e:
+                    error_message = e
+                    logger.info("Skipping table=%s validation=%s: %s", table_name, validation_name, e)
+                    status = "FAIL"
+                    create_summary_count(run_at,run_id,validation_name,source_table_name,source,target_table_name,target,status,output_path,error_message=error_message,layer_type=layer[0])
                     continue
 
                 except NoNewDataError as e:
+                    error_message = e
                     logger.info("Skipping table=%s validation=%s: %s", table_name, validation_name, e)
+                    status = "FAIL"
+                    create_summary_count(run_at,run_id,validation_name,source_table_name,source,target_table_name,target,status,output_path,error_message=error_message,layer_type=layer[0])
                     continue
 
                 except (pyodbc.Error, psycopg2.Error):
