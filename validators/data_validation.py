@@ -285,7 +285,8 @@ def validate_data(ctx):
                     error_message = e
                     logger.info("Skipping table=%s validation=%s: %s", table_name, validation_name, e)
                     status = "FAIL"
-                    create_summary_count(run_at,run_id,validation_name,source_table_name,source,target_table_name,target,status,output_path,error_message=error_message,layer_type=layer[0])
+                    # CHANGE: YAML generation (14/12/2026). Was create_summary_count, which exists only in count_validation.py (NameError).
+                    create_summary(run_at,run_id,validation_name,source_table_name,source,target_table_name,target,status,output_path,error_message=error_message,layer_type=layer[0],report_pack=report_pack[0] if layer[0] == "reports" else None,report_tile=report_tile,test_case=test_case,summary=summary)
                     continue
 
                 except FreshnessCheckError as e:
