@@ -703,7 +703,7 @@ def get_dates(validation,table_name,layer,target_conn,target_table_name,control_
     if rows.empty:
         raise ValueError(f"No {date_column} found for table '{table_name.lower()}' in {control_table_path}; seed a value first")
     previous_sync_date = rows.iloc[0]
-    if previous_sync_date == 'nan':
+    if str(previous_sync_date) == 'nan':
         raise NoSyncDates(f"No dates found in {date_column} for table '{table_name.lower()}' in {control_table_path}")
 
     # CHANGE: YAML generation (02/12/2026). The row rule follows the master's fivetran_sync_mode (soft delete and live tables
