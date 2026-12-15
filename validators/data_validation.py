@@ -231,9 +231,14 @@ def validate_data(ctx):
                                     col_df_count = len(col_df)
                                     failure_percentage = round((col_df_count / mismatch_count) * 100, 2)
                                     #col_df.iloc[:2000].to_excel(writer, sheet_name=col.rsplit('_', 1)[0], index=False)
-                                    col_df.iloc[:2000].to_excel(writer, sheet_name=col, index=False)
+                                    # CHANGE: YAML generation. Excel caps sheet names at 31 characters, so a longer
+                                    # column keeps its start and end (iHowManyOtherSto..DidYouContact); column_counts maps it back.
+                                    sheet = col if len(col) <= 31 else f"{col[:16]}..{col[-13:]}"
+                                    if sheet in (s["Sheet Name"] for s in summary):
+                                        raise ValueError(f"Columns {col} and another both shorten to sheet name {sheet}")
+                                    col_df.iloc[:2000].to_excel(writer, sheet_name=sheet, index=False)
                                     sheets_written += 1
-                                    summary.append({"Column Name":col,"Count":col_df_count,"Failure Percentage":failure_percentage})
+                                    summary.append({"Column Name":col,"Sheet Name":sheet,"Count":col_df_count,"Failure Percentage":failure_percentage})
                                 counts_df = pd.DataFrame(summary)                                    
                                 #counts_df = pd.DataFrame(d.items(),index=None,columns=['Column Name','Count'])
                                 counts_df.to_excel(writer, sheet_name="column_counts", index=False)
@@ -280,7 +285,8 @@ def validate_data(ctx):
                     error_message = e
                     logger.info("Skipping table=%s validation=%s: %s", table_name, validation_name, e)
                     status = "FAIL"
-                    create_summary_count(run_at,run_id,validation_name,source_table_name,source,target_table_name,target,status,output_path,error_message=error_message,layer_type=layer[0])
+                    # CHANGE: YAML generation (14/12/2026). Was create_summary_count, which exists only in count_validation.py (NameError).
+                    create_summary(run_at,run_id,validation_name,source_table_name,source,target_table_name,target,status,output_path,error_message=error_message,layer_type=layer[0],report_pack=report_pack[0] if layer[0] == "reports" else None,report_tile=report_tile,test_case=test_case,summary=summary)
                     continue
 
                 except FreshnessCheckError as e:
