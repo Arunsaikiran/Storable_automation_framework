@@ -17,3 +17,11 @@ git
 #Notebook
 *.ipynb
 *.zip
+
+#Yaml files
+config/
+
+# CHANGE: YAML generation. The docs/ folder (review and findings notes) is kept out of git.
+docs/
+
+.vscode/

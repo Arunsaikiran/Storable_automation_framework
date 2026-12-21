@@ -1,0 +1,1567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YAML generation: flow explorer</title>
+<style>
+  :root {
+    --navy: #141B4D; --navy2: #2a3a8f; --ink: #1d1d1f; --muted: #5b6070; --line: #dfe2ea; --soft: #f5f7fb;
+    --new: #2563eb; --upd: #d97706; --same: #16a34a; --pres: #64748b; --fail: #dc2626; --file: #7c3aed;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; color: var(--ink); background: #fff; line-height: 1.5; }
+  main { max-width: 1180px; margin: 0 auto; padding: 2em 1.4em 4em; }
+  .hero { background: linear-gradient(135deg, var(--navy), var(--navy2)); color: #fff; border-radius: 16px; padding: 1.8em 2em; }
+  .hero h1 { margin: 0 0 0.25em; font-size: 1.9em; }
+  .hero p { margin: 0; opacity: 0.9; }
+  .tabs { display: flex; gap: 0.5em; margin: 1.4em 0 1.2em; flex-wrap: wrap; }
+  .tabs button { border: 2px solid var(--navy); background: #fff; color: var(--navy); border-radius: 999px; padding: 0.5em 1.1em;
+                 font-size: 1em; font-weight: 600; cursor: pointer; }
+  .tabs button.on { background: var(--navy); color: #fff; }
+  .view { display: none; } .view.on { display: block; }
+  h2 { color: var(--navy); margin: 0 0 0.5em; font-size: 1.3em; }
+  .lede { color: var(--muted); margin: 0 0 1.2em; }
+  code, .loc { font-family: Consolas, monospace; font-size: 0.88em; }
+  .loc { color: var(--file); background: #f3edff; border-radius: 4px; padding: 0.05em 0.4em; white-space: nowrap;
+         border-left: 3px solid var(--c, var(--file)); }
+  /* One colour per file, the same in every tab (FILES in the script) */
+  .fchip { font-family: Consolas, monospace; font-size: 0.85em; padding: 0.28em 0.75em; border-radius: 999px; border: 2px solid var(--c);
+           color: var(--c); background: #fff; opacity: 0.4; transition: all 0.3s; white-space: nowrap; }
+  .fchip.lit { opacity: 1; background: var(--c); color: #fff; }
+  .fchip.now { box-shadow: 0 0 0 4px rgba(20,27,77,0.18); transform: scale(1.08); }
+  button.fchip { cursor: pointer; }
+  .ftag { font-family: Consolas, monospace; font-size: 0.74em; color: #fff; background: var(--c); border-radius: 6px; padding: 0.08em 0.45em; white-space: nowrap; }
+  .chip { display: inline-block; color: #fff; font-weight: 700; font-size: 0.8em; border-radius: 6px; padding: 0.2em 0.55em; }
+  .c-NEW { background: var(--new); } .c-UPDATED { background: var(--upd); } .c-UNCHANGED { background: var(--same); }
+  .c-PRESENT { background: var(--pres); } .c-FAILED { background: var(--fail); } .c-PASS { background: var(--same); }
+
+  /* ---- Play a run ---- */
+  .game { display: grid; grid-template-columns: 1.05fr 1fr; gap: 1.2em; align-items: start; }
+  @media (max-width: 880px) { .game { grid-template-columns: 1fr; } }
+  .qcard { border: 2px solid var(--navy); border-radius: 14px; padding: 1.1em 1.2em; margin-bottom: 0.9em; background: #fff;
+           animation: pop 0.25s ease-out; }
+  .qcard.done { border-color: var(--line); background: var(--soft); }
+  .qcard .ico { float: right; font-size: 1.7em; line-height: 1; }
+  .strip { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35em; margin: 0 0 1.1em; padding: 0.8em 1em; border-radius: 14px;
+           background: var(--soft); border: 1px solid var(--line); }
+  .strip .lab, .legend .lab { font-size: 0.78em; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-right: 0.3em; }
+  .strip .sep { color: #b6bdd3; }
+  .qcard .step { font-size: 0.8em; font-weight: 700; color: var(--navy2); letter-spacing: 0.05em; text-transform: uppercase; }
+  .qcard h3 { margin: 0.2em 0 0.7em; font-size: 1.08em; }
+  .opts { display: flex; flex-wrap: wrap; gap: 0.5em; }
+  .opts button { border: 1px solid var(--navy); background: #eef1ff; color: var(--navy); border-radius: 10px; padding: 0.6em 1em;
+                 cursor: pointer; font-size: 0.95em; text-align: left; transition: transform 0.15s, box-shadow 0.15s; }
+  .opts button:hover { background: var(--navy); color: #fff; transform: translateY(-2px); box-shadow: 0 6px 14px rgba(20,27,77,0.2); }
+  .opts button small { display: block; opacity: 0.75; font-size: 0.82em; }
+  .qcard.done .opts button { display: none; }
+  .qcard .picked { display: none; font-weight: 600; color: var(--navy); }
+  .qcard.done .picked { display: block; }
+  .trace { position: sticky; top: 1em; border-radius: 14px; background: #0f1535; color: #dfe4ff; padding: 1.1em 1.2em; min-height: 300px; }
+  .trace h3 { margin: 0 0 0.6em; color: #fff; font-size: 1.05em; }
+  .trace ol { margin: 0; padding: 0; list-style: none; counter-reset: t; }
+  .trace li { margin: 0.5em 0; padding: 0.35em 0.6em 0.35em 2.3em; position: relative; border-left: 3px solid var(--c, #3b4380);
+              background: rgba(255,255,255,0.04); border-radius: 0 8px 8px 0; animation: pop 0.25s ease-out; }
+  .trace li::before { counter-increment: t; content: counter(t); position: absolute; left: 0.5em; top: 0.4em; width: 1.4em; height: 1.4em;
+                      border-radius: 50%; background: var(--c, #3b4380); color: #fff; font-size: 0.78em; font-weight: 700; text-align: center; line-height: 1.4em; }
+  .trace li.empty { border: 0; background: none; padding-left: 0; } .trace li.empty::before { display: none; }
+  .trace .loc { background: #2b2f63; color: #c9b8ff; }
+  .trace .empty { color: #8f97c9; }
+  .outcome { border-radius: 14px; padding: 1.1em 1.2em; color: #fff; margin-bottom: 0.9em; animation: pop 0.3s ease-out; }
+  .outcome h3 { margin: 0 0 0.4em; }
+  .outcome p { margin: 0.25em 0; }
+  .outcome .touch { display: flex; flex-wrap: wrap; gap: 0.35em; margin: 0.3em 0 0.4em; } .outcome .fchip { border-color: #fff; }
+  .again { margin-top: 0.6em; border: 2px solid #fff; background: transparent; color: #fff; border-radius: 999px; padding: 0.4em 1em;
+           cursor: pointer; font-weight: 600; }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+  /* ---- Code tree ---- */
+  .treewrap { display: grid; grid-template-columns: 1.2fr 1fr; gap: 1.2em; align-items: start; }
+  @media (max-width: 880px) { .treewrap { grid-template-columns: 1fr; } }
+  .tree, .tree ul { list-style: none; margin: 0; padding-left: 1.2em; }
+  .tree { padding-left: 0; }
+  .tree li { margin: 0.2em 0; }
+  .tree ul { border-left: 2px dashed #c8cde0; margin-left: 0.6em; }
+  .node { display: inline-flex; align-items: center; gap: 0.5em; border: 1px solid var(--line); border-radius: 10px; padding: 0.35em 0.7em;
+          background: #fff; cursor: pointer; box-shadow: 0 1px 2px rgba(20,27,77,0.06); }
+  .node:hover { border-color: var(--navy2); }
+  .node.sel { outline: 3px solid #c7d2fe; border-color: var(--navy2); }
+  .node .tog { width: 1.1em; text-align: center; color: var(--navy2); font-weight: 700; }
+  .node .fn { font-family: Consolas, monospace; font-weight: 700; color: var(--navy); }
+  .node .what { color: var(--muted); font-size: 0.88em; }
+  .node.when { background: #fff8e6; border-color: #f2d48a; }
+  .node.when .fn { color: #8a5a00; font-family: "Segoe UI", Arial, sans-serif; }
+  .hidden { display: none; }
+  .panel { position: sticky; top: 1em; border: 2px solid var(--navy); border-radius: 14px; padding: 1.1em 1.2em; background: var(--soft); }
+  .panel h3 { margin: 0 0 0.2em; font-family: Consolas, monospace; color: var(--navy); }
+  .panel dl { margin: 0.6em 0 0; }
+  .panel dt { font-weight: 700; color: var(--navy2); margin-top: 0.6em; font-size: 0.9em; text-transform: uppercase; letter-spacing: 0.04em; }
+  .panel dd { margin: 0.15em 0 0; }
+  .toolbar { margin-bottom: 0.8em; display: flex; gap: 0.5em; flex-wrap: wrap; }
+  .legend { display: flex; flex-wrap: wrap; gap: 0.4em; align-items: center; margin-bottom: 0.8em; }
+  .tree.focus .node { opacity: 0.35; } .tree.focus .node.hl { opacity: 1; outline: 3px solid var(--c); }
+  .toolbar button { border: 1px solid var(--navy); background: #fff; color: var(--navy); border-radius: 8px; padding: 0.35em 0.8em; cursor: pointer; }
+
+  /* ---- Shared: workbook rows, warnings ---- */
+  .sheet { overflow-x: auto; margin: 0.6em 0 1.2em; }
+  .sheet table { border-collapse: collapse; font-size: 0.85em; }
+  .sheet th, .sheet td { border: 1px solid #cfd5e3; padding: 0.35em 0.6em; white-space: nowrap; }
+  .sheet th { background: #e8ecf8; } .sheet th.new { background: #dcfce7; }
+  .limit { border-left: 5px solid var(--upd); background: #fffbeb; border-radius: 8px; padding: 0.7em 1em; margin-bottom: 0.6em; }
+  .limit b { color: #92400e; }
+  footer { margin-top: 2.4em; color: var(--muted); font-size: 0.88em; border-top: 1px solid var(--line); padding-top: 0.9em; }
+
+  /* ---- Files ---- */
+  .files { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 1em; }
+  .fcard { border: 2px solid var(--line); border-radius: 14px; padding: 1em 1.2em; background: #fff; }
+  .fcard.core { border-color: var(--navy); }
+  .fcard h3 { margin: 0 0 0.15em; font-family: Consolas, monospace; color: var(--navy); font-size: 1.05em; }
+  .fcard .role { color: var(--muted); font-size: 0.92em; margin-bottom: 0.5em; }
+  .fcard dt { font-weight: 700; color: var(--navy2); margin-top: 0.55em; font-size: 0.82em; text-transform: uppercase; letter-spacing: 0.04em; }
+  .fcard dd { margin: 0.15em 0 0; font-size: 0.94em; }
+  .fcard ul { margin: 0.2em 0 0; padding-left: 1.1em; } .fcard li { margin: 0.12em 0; }
+  .fgroup { margin: 1.4em 0 0.6em; color: var(--navy); font-size: 1.05em; }
+  .fcard.sel { border-color: var(--c, var(--navy)); border-width: 3px; box-shadow: 0 8px 24px rgba(20,27,77,0.14); animation: pop 0.25s ease-out; }
+  .fcard.sel h3 { color: var(--c, var(--navy)); }
+  #files.pick .fcard:not(.sel), #files.pick .fgroup { display: none; }
+  #files.pick .files { display: block; }
+  .mapwrap { border: 2px solid var(--navy); border-radius: 16px; padding: 1em 1.1em; background: linear-gradient(180deg, #fbfcff, #eef2fb); margin-bottom: 1.2em; }
+  .mapbar { display: flex; gap: 0.5em; align-items: center; flex-wrap: wrap; margin-bottom: 0.4em; }
+  .mapbar button { border: 1px solid var(--navy); background: #fff; color: var(--navy); border-radius: 8px; padding: 0.4em 0.9em; cursor: pointer; font-weight: 600; }
+  .mapbar button.primary { background: var(--navy); color: #fff; }
+  .mapbar .count { color: var(--muted); font-size: 0.88em; margin-left: auto; }
+  #caption { min-height: 3.4em; background: #0f1535; color: #dfe4ff; border-radius: 10px; padding: 0.75em 1em; margin-top: 0.5em; }
+  #caption code { color: #fff; }
+  svg.map { width: 100%; height: auto; display: block; }
+  svg.map .nd { cursor: pointer; transition: opacity 0.3s; }
+  svg.map .nd rect { fill: #fff; stroke: var(--c); stroke-width: 2.5; transition: fill 0.25s; }
+  svg.map .nd.data rect { stroke-dasharray: 6 4; fill: #fafbff; }
+  svg.map .nd .t { font: 700 15px Consolas, monospace; fill: var(--c); }
+  svg.map .nd .s { font: 12px "Segoe UI", Arial, sans-serif; fill: #5b6070; }
+  svg.map .nd:hover rect, svg.map .nd.on rect { fill: var(--c); }
+  svg.map .nd:hover text, svg.map .nd.on text { fill: #fff; }
+  svg.map.touring .nd:not(.on) { opacity: 0.3; }
+  svg.map .ed path { fill: none; stroke: #b6bdd3; stroke-width: 2; }
+  svg.map .ed text { font: 600 11.5px "Segoe UI", Arial, sans-serif; fill: #5b6070; stroke: #f4f6fc; stroke-width: 4px; paint-order: stroke; }
+  svg.map .ed.on path { stroke: var(--navy2); stroke-width: 3.5; stroke-dasharray: 9 6; animation: flow 0.7s linear infinite; }
+  svg.map .ed.on text { fill: var(--navy2); }
+  @keyframes flow { to { stroke-dashoffset: -15; } }
+
+  /* ---- Add a new source: a step-by-step conversation ---- */
+  .chatwrap { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(250px, 1fr); gap: 1.2em; align-items: start; }
+  @media (max-width: 880px) { .chatwrap { grid-template-columns: 1fr; } }
+  .bot { border: 2px solid var(--navy); border-radius: 16px 16px 16px 4px; padding: 1em 1.2em; margin-bottom: 0.8em; background: #fff;
+         animation: pop 0.25s ease-out; }
+  .bot.done { border-color: var(--line); background: var(--soft); }
+  .bot.done .opts, .bot.done .inputs { display: none; }
+  .bot .who { font-size: 0.78em; font-weight: 700; color: var(--navy2); letter-spacing: 0.05em; text-transform: uppercase; }
+  .bot h3 { margin: 0.15em 0 0.5em; font-size: 1.12em; color: var(--navy); }
+  .bot ul { margin: 0.3em 0 0.6em; padding-left: 1.2em; } .bot li { margin: 0.3em 0; }
+  .bot pre { background: #0f1535; color: #dfe4ff; border-radius: 10px; padding: 0.8em 1em; overflow-x: auto; font-size: 0.84em; margin: 0.5em 0; }
+  .bot .touch { margin: 0.2em 0 0.6em; display: flex; flex-wrap: wrap; gap: 0.35em; }
+  .bot .check { border-left: 5px solid var(--same); background: #f0fdf4; border-radius: 8px; padding: 0.5em 0.9em; margin: 0.6em 0; }
+  .bot .limit { margin: 0.6em 0; }
+  .bot.stop { border-color: var(--fail); background: #fef2f2; } .bot.win { border-color: var(--same); background: #f0fdf4; }
+  .opts button.primary { background: var(--navy); color: #fff; font-weight: 600; }
+  .opts button.primary:hover { background: var(--navy2); }
+  .me { margin: 0 0 0.8em auto; width: fit-content; max-width: 80%; background: var(--navy); color: #fff; border-radius: 16px 16px 4px 16px;
+        padding: 0.5em 1em; animation: pop 0.25s ease-out; }
+  .inputs { display: grid; gap: 0.5em; margin: 0.5em 0 0.7em; }
+  .inputs label { font-size: 0.88em; color: var(--muted); }
+  .inputs input { display: block; width: 100%; margin-top: 0.2em; border: 1px solid #b9c0d8; border-radius: 8px; padding: 0.45em 0.6em; font-size: 0.95em; }
+  .inputs .err { color: var(--fail); font-size: 0.88em; min-height: 1em; }
+  .inputs .help { display: block; font-size: 0.85em; color: var(--muted); margin-top: 0.15em; }
+  .bot .mins { font-size: 0.68em; font-weight: 600; color: var(--muted); background: #eef1f8; border-radius: 999px; padding: 0.1em 0.6em; margin-left: 0.4em; vertical-align: middle; }
+  .bot .blk { margin: 0.7em 0; }
+  .bot .blkhead { display: flex; justify-content: space-between; align-items: center; gap: 0.6em; font-size: 0.88em; font-weight: 600; color: var(--navy2); }
+  .bot .blk pre { margin-top: 0.25em; }
+  .bot button.copy { font-size: 0.8em; padding: 0.25em 0.75em; border-radius: 6px; border: 1px solid #b9c0d8; background: #fff; cursor: pointer; white-space: nowrap; }
+  .bot button.copy:hover { background: #eef1f8; }
+  .bot .copyrow { display: flex; flex-wrap: wrap; gap: 0.4em; margin: -0.7em 0 1em; }
+  .bot .sheetname { font-size: 0.85em; color: var(--muted); margin-top: 0.7em; }
+  .bot a.dl { display: inline-block; background: var(--navy2); color: #fff; padding: 0.45em 1em; border-radius: 8px; text-decoration: none; font-weight: 600; }
+  .plan li small { color: var(--muted); }
+  .plan { position: sticky; top: 1em; border: 2px solid var(--navy); border-radius: 14px; padding: 1.1em 1.2em; background: var(--soft); }
+  .plan h3 { margin: 0 0 0.5em; color: var(--navy); font-size: 1.05em; }
+  .bar { height: 8px; background: #e3e7f3; border-radius: 999px; overflow: hidden; margin-bottom: 0.8em; }
+  .bar div { height: 100%; width: 0; background: var(--same); transition: width 0.3s; }
+  .plan ol { margin: 0; padding-left: 1.4em; } .plan li { margin: 0.35em 0; color: var(--muted); }
+  .plan li.now { color: var(--navy); font-weight: 700; } .plan li.ok { color: var(--same); } .plan li.ok::after { content: " ✔"; }
+  .plan li.skip { color: var(--muted); text-decoration: line-through; }
+  .plan .empty { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+
+<header class="hero">
+  <h1>YAML generation: flow explorer</h1>
+  <p>Play a run and watch which code fires, open the call tree one function at a time, or add a new source step by step.</p>
+</header>
+
+<nav class="tabs">
+  <button data-view="play" class="on">&#9654; Play a run</button>
+  <button data-view="guide">&#129517; Add a new source, step by step</button>
+  <button data-view="ends">&#8644; Source and target</button>
+  <button data-view="files">&#128193; Files</button>
+  <button data-view="tree">&#127795; Code tree</button>
+</nav>
+
+<!-- ============================== PLAY ============================== -->
+<section id="play" class="view on">
+  <h2>Play a run</h2>
+  <p class="lede">Answer one question at a time. Each answer opens the next question. The dark panel shows the code that runs, with its file and line, and the strip lights up each file as the run reaches it.</p>
+  <div class="strip" id="strip"></div>
+  <div class="game">
+    <div id="questions"></div>
+    <aside class="trace"><h3>What the code does</h3><ol id="trace"><li class="empty">Pick an application to start.</li></ol></aside>
+  </div>
+</section>
+
+<!-- ============================== GUIDE ============================== -->
+<section id="guide" class="view">
+  <h2>Add a new source, step by step</h2>
+  <p class="lede">The guide asks for a few names, then gives you one step at a time: the file to open, the text to paste (every block has a <b>Copy</b> button, already filled in with your names) and how you know it's done. It asks first whether the application joins an existing layer or gets one of its own, and then whether the framework already has a connector for its database: that decides which files change. Every plan comes with a prompt to paste into an AI assistant. The panel on the right keeps the whole plan in view. The same steps, as a document: <code>new_application_onboarding/new_application_onboarding_setup.md</code>; the prompt template: <code>new_application_onboarding/templates/AI_ONBOARDING_PROMPT.md</code>.</p>
+  <div class="chatwrap">
+    <div id="chat"></div>
+    <aside class="plan"><h3>Your plan</h3><div class="bar"><div id="bar"></div></div><ol id="planlist"><li class="empty">The steps appear here once you choose what you're adding.</li></ol></aside>
+  </div>
+</section>
+
+
+<!-- ============================== SOURCE AND TARGET ============================== -->
+<section id="ends" class="view">
+  <h2>Source and target: how the code knows which is which</h2>
+  <p class="lede">The <b>source</b> comes from the command (<code>--layer_type</code>). The <b>target</b> comes from each row of the master workbook (<code>target_application</code>). Nothing else decides them, and neither is hard-coded: Snowflake is just what most rows say.</p>
+
+  <h3>The source: one per run, from --layer_type</h3>
+  <div class="sheet"><table>
+    <tr><th>Step</th><th>What happens</th><th>Code</th></tr>
+    <tr><td>1. The command</td><td><code>--layer_type bronze_mysql_crm</code> (must be in BRONZE_LAYERS)</td><td>utils/utility.py:20</td></tr>
+    <tr><td>2. Layer key</td><td><code>filter_files.LAYERS["bronze_mysql_crm"]</code> = <code>mysql_crm</code>. This one key names the source engine everywhere (bronze_postgres_edge maps to postgres).</td><td>yaml_generation/filter_files.py:114</td></tr>
+    <tr><td>3. Workbook</td><td>The layer name plus <code>_master.xlsx</code>: <code>bronze_mysql_crm_master.xlsx</code></td><td>yaml_generation/filter_files.py:122</td></tr>
+    <tr><td>4. SQL rules</td><td><code>RULES["mysql_crm"]</code>: quoting, formats, two-part names (label "MySQL CRM")</td><td>yaml_generation/db_rules.py:108</td></tr>
+    <tr><td>5. Connection</td><td><code>get_database("mysql_crm")</code> reads the <code>mysql_crm:</code> block of <code>creds/&lt;env&gt;.yaml</code></td><td>db/factory.py:79</td></tr>
+    <tr><td>6. Where in the source</td><td>Each row's <code>source_database</code> and <code>source_schema</code>. MySQL has no schema level, so a blank <code>source_schema</code> means the database.</td><td>yaml_generation/filter_files.py:451</td></tr>
+  </table></div>
+
+  <h3>The target: per workbook row, from target_application</h3>
+  <div class="sheet"><table>
+    <tr><th>Step</th><th>What happens</th><th>Code</th></tr>
+    <tr><td>1. The cell</td><td><code>target_application</code> holds an engine's label or key, in any case: <code>Snowflake</code>, <code>MySQL CRM</code>, <code>mysql_crm</code></td><td>yaml_generation/filter_files.py:449</td></tr>
+    <tr><td>2. Engine</td><td><code>engine_of()</code> turns it into a RULES key. A name that is not an engine (e.g. Oracle) stops the run and names the row.</td><td>yaml_generation/filter_files.py:370, 464</td></tr>
+    <tr><td>3. Location</td><td>Kept as <code>Location.target_type</code>, with <code>target_database</code> and <code>target_schema</code> (a blank schema on a MySQL target means the database)</td><td>yaml_generation/filter_files.py:151</td></tr>
+    <tr><td>4. Connection</td><td>One connection per target engine the rows name: <code>get_database(target_type)</code>, using the creds block of the same name</td><td>yaml_generation/generate_yaml.py:431</td></tr>
+    <tr><td>5. The YAML</td><td><code>target: snowflake</code> or <code>target: mysql_crm</code>, and the target query written in that engine's SQL</td><td>yaml_generation/yaml_builder.py:408</td></tr>
+    <tr><td>6. Validation</td><td>The validators read <code>target:</code> from the YAML and connect with <code>get_database(target)</code>. They never assume Snowflake.</td><td>validators/data_validation.py:101, validators/count_validation.py:111</td></tr>
+  </table></div>
+
+  <h3>What changes with the target engine</h3>
+  <div class="sheet"><table>
+    <tr><th></th><th>Snowflake target</th><th>Any other target (e.g. MySQL CRM)</th></tr>
+    <tr><td><code>{env}</code> in target_database</td><td>Required: <code>{env}_EDGE_BRONZE</code></td><td>Not needed: <code>dev</code></td></tr>
+    <tr><td>Fivetran rule</td><td><code>_FIVETRAN_ACTIVE = TRUE</code> on every query</td><td>None</td></tr>
+    <tr><td>Table name</td><td>Upper case: <code>DEV_EDGE_BRONZE."EDGE"."UNITS"</code></td><td>As in the workbook: <code>`dev`.`roles`</code></td></tr>
+    <tr><td>Excluded columns</td><td>The seven <code>_fivetran_*</code> columns, written in the row's <code>target_exclude_columns</code></td><td>Whatever the row's exclude cells name</td></tr>
+    <tr><td>Catalogue lookup</td><td><code>&lt;database&gt;.INFORMATION_SCHEMA</code></td><td>That engine's own catalogue</td></tr>
+  </table></div>
+
+  <h3>The rows today</h3>
+  <div class="sheet"><table>
+    <tr><th>Workbook</th><th>--layer_type (source)</th><th>source_application</th><th>target_application</th><th>target_database</th><th>target_schema</th></tr>
+    <tr><td>bronze_postgres_edge_master.xlsx</td><td>bronze_postgres_edge</td><td>Edge</td><td>Snowflake</td><td>{env}_EDGE_BRONZE</td><td>STOREDGE_FMS_PUBLIC</td></tr>
+    <tr><td>bronze_mssql_sitelink_master.xlsx</td><td>bronze_mssql_sitelink</td><td>SiteLink</td><td>Snowflake</td><td>{env}_SITELINK_BRONZE</td><td>AWSDEV_DEVT5000_DBO</td></tr>
+    <tr><td>bronze_newbook_common_master.xlsx</td><td>bronze_newbook_common</td><td>Snowflake</td><td>Snowflake</td><td>{env}_NEWBOOK_AU_BRONZE</td><td>NB_DEV_AU_SQL01_NEWBOOK_COMMON</td></tr>
+    <tr><td>bronze_newbook_corporation_master.xlsx</td><td>bronze_newbook_corporation</td><td>Snowflake</td><td>Snowflake</td><td>{env}_NEWBOOK_AU_BRONZE</td><td>NB_DEV_AU_SQL01_CORPORATIONS_11144</td></tr>
+    <tr><td>bronze_newbook_instances_master.xlsx</td><td>bronze_newbook_instances</td><td>Snowflake</td><td>Snowflake</td><td>{env}_NEWBOOK_AU_BRONZE</td><td>NB_DEV_AU_SQL01_INSTANCES_1672</td></tr>
+    <tr><td>bronze_newbook_login_master.xlsx</td><td>bronze_newbook_login</td><td>Snowflake</td><td>Snowflake</td><td>{env}_NEWBOOK_AU_BRONZE</td><td>NB_DEV_AU_SQL01_NEWBOOK_LOGIN</td></tr>
+    <tr><td>bronze_mysql_crm_master.xlsx</td><td>bronze_mysql_crm</td><td>CRM</td><td>MySQL CRM</td><td>dev</td><td>(blank = dev)</td></tr>
+    <tr><td>bronze_mysql_ess_master.xlsx</td><td>bronze_mysql_ess</td><td>ESS</td><td>MySQL ESS</td><td>storageunitsoftware_development</td><td>(blank = the database)</td></tr>
+  </table></div>
+  <p>CRM has no Snowflake target yet, so it is compared against itself (MySQL CRM to MySQL CRM). That proves the YAML and the run work. When the Snowflake target exists, change only the three target cells of each CRM row, e.g. <code>Snowflake</code> | <code>{env}_CRM_BRONZE</code> | <code>&lt;schema&gt;</code>. No code change is needed.</p>
+  <p><b>ESS (also MySQL)</b> has its own layer <code>bronze_mysql_ess</code>, key <code>mysql_ess</code>, workbook <code>bronze_mysql_ess_master.xlsx</code>, creds block <code>mysql_ess:</code>, label "MySQL ESS" and its own <code>RULES</code> block. Like CRM it is compared against itself until it has a Snowflake target. The two MySQL applications never share a key, so a row cannot connect to the wrong one.</p>
+
+  <h3>The source can be Snowflake too (Newbook)</h3>
+  <p>Newbook's tables are read from Snowflake (Fivetran-landed) and compared with Snowflake. So <code>source_database</code> is a Snowflake database and keeps <code>{env}</code> (<code>{env}_NEWBOOK_AU_BRONZE</code>), like a Snowflake target.</p>
+  <div class="sheet"><table>
+    <tr><th>What</th><th>A Snowflake source (newbook_*)</th><th>Code</th></tr>
+    <tr><td>Key</td><td>Its own key per layer (<code>newbook_common</code>, ...), in <code>SOURCE_TYPES</code>. <b>Never</b> <code>snowflake</code>: that block is the target's.</td><td>yaml_generation/db_rules.py:284</td></tr>
+    <tr><td>Rules</td><td>A copy of the <code>"newbook"</code> block: <code>catalogue_prefix</code> (catalogue read through <code>&lt;database&gt;.INFORMATION_SCHEMA</code>) and <code>fivetran_source</code></td><td>yaml_generation/db_rules.py:244</td></tr>
+    <tr><td>Primary key</td><td><code>SHOW PRIMARY KEYS IN SCHEMA</code> (Fivetran declares ID + _FIVETRAN_START; excluded columns are dropped, so the key is ID)</td><td>yaml_generation/db_rules.py:402</td></tr>
+    <tr><td>Rows compared</td><td><code>_FIVETRAN_ACTIVE = TRUE</code> on the source as well as the target; the <code>_fivetran_*</code> columns go in <code>source_exclude_columns</code> too</td><td>yaml_generation/db_rules.py:14</td></tr>
+    <tr><td>Connection</td><td>The cached <code>snowflake</code> connection (same account, one SSO): no creds block of its own</td><td>db/factory.py:53</td></tr>
+  </table></div>
+</section>
+
+<!-- ============================== FILES ============================== -->
+<section id="files" class="view">
+  <h2>Files: why each one exists</h2>
+  <p class="lede">A map of one run. Press <b>Play the flow</b> to follow a run from file to file, one hop at a time, or click a box to read about that file. Solid boxes are code; dashed boxes are what the code reads or writes.</p>
+  <div class="mapwrap">
+    <div class="mapbar"><button class="primary" id="tourPlay">&#9654; Play the flow</button><button id="tourPrev" title="Previous hop">&#9664;</button><button id="tourNext" title="Next hop">&#9654;</button>
+      <button id="showAll">Show every file</button><span class="count" id="tourCount"></span></div>
+    <svg class="map" id="map" viewBox="0 0 1080 520" role="img" aria-label="Map of the files in a YAML generation run"></svg>
+    <div id="caption">Press <b>Play the flow</b>, or click a box.</div>
+  </div>
+  <h3 class="fgroup">Framework files</h3><div class="files"><div class="fcard core"><h3>main.py</h3><div class="role">The entry point: one command, one run, start to end</div><dl><dt>Why this file exists</dt><dd>The framework already had main.py to run the validators. YAML generation was added as one step <b>before</b> the validators, so the user runs the same command as before and the YAML is made ready automatically. No separate CLI.</dd><dt>Main pieces</dt><dd><ul><li><span class="loc">main.py:14</span> <code>main()</code>: parses flags, builds paths, runs generation, then the validators, exits 0 / 1 / 2</li><li><span class="loc">main.py:37</span> <code>workbook_spelling()</code>: <code>--tables all</code> becomes the rows whose <code>active</code> cell is yes; none active: exit 1</li><li><span class="loc">main.py:112</span> <code>if yaml_generation</code>: check every requested table's YAML against the live structure, rewrite where it differs, keep only ready tables</li><li><span class="loc">main.py:186</span> <code>if not yaml_generation</code>: the named (or active) tables, create a YAML only when it is missing</li><li><span class="loc">main.py:265</span> <code>schema_ctx</code>: schema validation gets the tables as requested; count and data get the ready list</li><li><span class="loc">main.py:313</span> exit: 0 all matched, 2 differences, 1 system error or a FAILED table</li></ul></dd><dt>Who calls it / what it calls</dt><dd>Calls <code>utility.parse_arguments()</code>, <code>generate_yaml.run_for_validation()</code> / <code>tables_missing_yaml()</code>, then the four validators.</dd><dt>If someone asks</dt><dd><i>Why import yaml_generation inside the if?</i> So a run on silver / reports / sanity never needs the folder. <i>Why exit 1 on a FAILED table?</i> A table we could not build YAML for is a failure, never a silent skip.</dd></dl></div><div class="fcard core"><h3>utils/utility.py</h3><div class="role">Shared helpers of the framework: arguments, logging, output paths, summaries, incremental window</div><dl><dt>Why this file exists</dt><dd>Existing framework file. YAML generation only touched what it needed: the new flags and their defaults. The incremental window helpers here are what fill <code>:start_time</code> and <code>:end_time</code> in the generated SQL.</dd><dt>Main pieces</dt><dd><ul><li><span class="loc">utils/utility.py:461</span> <code>parse_arguments()</code>: all flags; <code>--yaml_generation</code> and <code>--filter_files</code> default to yes on bronze, no elsewhere (<span class="loc">utils/utility.py:588</span>)</li><li><span class="loc">utils/utility.py:28</span> <code>get_config_output_paths()</code>: finds the YAML files for the run and where results go</li><li><span class="loc">utils/utility.py:339</span> <code>create_summary()</code> and the summary Excel writers: the PASS/FAIL report</li><li><span class="loc">utils/utility.py:42</span> <code>get_config_output_paths()</code> also picks the layer's master workbook, <code>&lt;layer&gt;_master.xlsx</code> (<code>masterfilepath</code>): the count and data validators use it as their control table</li><li><span class="loc">utils/utility.py:625</span> <code>check_freshness()</code>: is Snowflake synced recently enough (50 hours), on the row's <code>source_incremental_column</code> / <code>target_incremental_column</code></li><li><span class="loc">utils/utility.py:665</span> <code>get_dates()</code>: the window from the master workbook's last-run date + <code>max(_fivetran_synced)</code> in Snowflake</li><li><span class="loc">utils/utility.py:783</span> <code>update_control_table()</code>: writes the new sync date into the master workbook after the check</li><li><span class="loc">utils/utility.py:812</span> <code>get_incremental_dates()</code>: freshness + dates in one call</li></ul></dd><dt>Who calls it / what it calls</dt><dd>Called by main.py and by the validators. Does not call the generator.</dd><dt>If someone asks</dt><dd><i>Where do incremental dates come from?</i> Not from the filter cells. The validators work them out at run time: the rows Fivetran synced since the last-run date in the master workbook, and the min and max <code>updated_at</code> of those rows. Applied as <code>updated_at &gt;= :start_time AND updated_at &lt;= :end_time</code> (both ends included: the start is itself a new row).</dd></dl></div><div class="fcard core"><h3>validators/</h3><div class="role">The existing checks: schema, count, data (and integrity on sanity)</div><dl><dt>Why this file exists</dt><dd>Existing framework files. They read the YAML the generator wrote in <code>config/</code>, run the source and Snowflake queries, and compare. YAML generation only makes sure that YAML is there and up to date before they start.</dd><dt>Main pieces</dt><dd><ul><li><span class="loc">validators/schema_validation.py:20</span> <code>validate_schema()</code>: column structure; each side drops the master row's exclude columns for that side</li><li><span class="loc">validators/count_validation.py:41</span> <code>validate_count()</code>: the two counts must be equal</li><li><span class="loc">validators/data_validation.py:17</span> <code>validate_data()</code>: rows sorted by the key, then compared</li><li><span class="loc">validators/integrity_check.py:40</span> <code>validate_integrity()</code>: sanity layer only</li></ul></dd><dt>Who calls it / what it calls</dt><dd>Called by main.py. Uses <code>db/factory.get_database()</code> and, for an incremental run, <code>utility.get_incremental_dates()</code>.</dd><dt>If someone asks</dt><dd><i>How are json columns compared?</i> A generated YAML lists them in <code>json_columns</code>; they are compared as flattened text (<span class="loc">utils/json_normalize.py:88</span>).</dd></dl></div></div>
+  <h3 class="fgroup">yaml_generation/ code</h3><div class="files"><div class="fcard core"><h3>yaml_generation/generate_yaml.py</h3><div class="role">The orchestrator: the only file main.py talks to</div><dl><dt>Why this file exists</dt><dd>Keeps main.py small. It ties the other files together: read the workbook, group tables, open connections, generate the YAML, and tell main.py which tables are ready.</dd><dt>Main pieces</dt><dd><ul><li><span class="loc">yaml_generation/generate_yaml.py:92</span> <code>resolve_args()</code>: check flags, fill <code>{env}</code> (DEV, STG, QAT, PRD) into the Snowflake name</li><li><span class="loc">yaml_generation/generate_yaml.py:117</span> <code>generate()</code>: per location, per table: columns, reconcile, filters, window, key, write data YAML + count entry</li><li><span class="loc">yaml_generation/generate_yaml.py:343</span> <code>config_dir_for()</code>: which config folder a layer and run type writes to</li><li><span class="loc">yaml_generation/generate_yaml.py:348</span> <code>tables_missing_yaml()</code>: file check only, no database, for <code>--yaml_generation no</code></li><li><span class="loc">yaml_generation/generate_yaml.py:363</span> <code>workbook_spelling()</code>: use the workbook's spelling of a table name (names ignore case); 'all' becomes the active rows</li><li><span class="loc">yaml_generation/generate_yaml.py:375</span> <code>run_for_validation()</code>: the entry point; returns (results, ready_tables)</li></ul></dd><dt>Who calls it / what it calls</dt><dd>Called by main.py. Calls filter_files, db_rules, yaml_builder and <code>db/factory.get_database()</code>.</dd><dt>If someone asks</dt><dd><i>Statuses?</i> NEW, UPDATED, UNCHANGED, PRESENT are ready; FAILED is not. <i>Does it delete YAML?</i> Never. <i>Why group by location?</i> One run can hold tables from different schemas or applications on the same engine.</dd></dl></div><div class="fcard core"><h3>yaml_generation/filter_files.py</h3><div class="role">The master workbook reader: the one source of truth</div><dl><dt>Why this file exists</dt><dd>Where each table lives (application, source schema, Snowflake database and schema), its row filters, key, excluded columns and active flag come from the Excel the team already maintains. Nothing about location is on the command line or in code, so adding a table means adding a row.</dd><dt>Main pieces</dt><dd><ul><li><span class="loc">yaml_generation/filter_files.py:114</span> <code>LAYERS</code> / <code>WORKBOOKS</code>: each layer, its engine key, and its workbook <code>&lt;layer&gt;_master.xlsx</code> (bronze_postgres_edge, bronze_mssql_sitelink, bronze_mysql_crm, bronze_mysql_ess, the four bronze_newbook_* layers). The validators find their control table here too.</li><li><span class="loc">yaml_generation/filter_files.py:151</span> <code>Location</code> / <code>TableRule</code> / <code>Row</code>: where a table lives, its per-side filters, incremental, key and exclude cells, case_insensitive_columns and active</li><li><span class="loc">yaml_generation/filter_files.py:405</span> <code>read()</code>: reads the layer's workbook, one Row per table; refuses a blank location, a target without <code>{env}</code>, an old header, or source and target key columns that differ</li><li><span class="loc">yaml_generation/filter_files.py:579</span> <code>filters()</code>: the source filter cell becomes the source WHERE, the target cell the target WHERE</li><li><span class="loc">yaml_generation/filter_files.py:342</span> <code>convert()</code> with <code>_plan()</code> <span class="loc">yaml_generation/filter_files.py:254</span> and <code>_where()</code> <span class="loc">yaml_generation/filter_files.py:328</span>: joins become <code>col IN (SELECT id FROM ...)</code>; the Snowflake side adds <code>_FIVETRAN_ACTIVE = TRUE</code></li><li><span class="loc">yaml_generation/filter_files.py:209</span> <code>Refused</code>: OR, BETWEEN, outer joins, subqueries are refused, not guessed</li></ul></dd><dt>Who calls it / what it calls</dt><dd>Called by generate_yaml. Uses db_rules for the engine names.</dd><dt>If someone asks</dt><dd><i>Why filters at all?</i> Big tables (notes 100M rows, account_balance_taxes 35M) cannot be loaded into RAM; the filter keeps a slice: the source cell on the source, the target cell on the target, for count and data. <i>Why convert joins?</i> The framework query is one table per side; a sub-select keeps it one table.</dd></dl></div><div class="fcard core"><h3>yaml_generation/yaml_builder.py</h3><div class="role">Builds the YAML: column matching, the SQL, the files. No database calls</div><dl><dt>Why this file exists</dt><dd>Pure logic, so it is easy to unit test. Given two column lists it decides what to compare and writes SQL that turns every value into text the same way on both sides, so PostgreSQL / SQL Server and Snowflake can be compared row by row.</dd><dt>Main pieces</dt><dd><ul><li><span class="loc">yaml_generation/yaml_builder.py:88</span> <code>check_filter()</code>: refuses <code>; { } -- /* */</code> and line breaks (SQL injection guard)</li><li><span class="loc">yaml_generation/yaml_builder.py:181</span> <code>incremental_window()</code>: adds <code>&gt;= :start_time AND &lt;= :end_time</code> on each side's window column</li><li><span class="loc">yaml_generation/yaml_builder.py:216</span> <code>reconcile()</code>: normalise names, exact match, apply each side's exclusions (status EXCLUDED); a one-sided column is kept with a MISSING token</li><li><span class="loc">yaml_generation/yaml_builder.py:261</span> <code>comparability_problems()</code>: types that cannot become text (rowversion) fail the table</li><li><span class="loc">yaml_generation/yaml_builder.py:296</span> <code>value_expression()</code>: booleans, timestamps, NULL become the same text on both sides</li><li><span class="loc">yaml_generation/yaml_builder.py:387</span> <code>build_data_entry()</code> / <span class="loc">yaml_generation/yaml_builder.py:420</span> <code>build_count_entry()</code>: the two SELECTs and the count queries; case_insensitive_columns become <code>LOWER(...)</code> on both sides</li><li><span class="loc">yaml_generation/yaml_builder.py:528</span> <code>write_data_file()</code>: writes only when the text changed (NEW / UPDATED / UNCHANGED)</li><li><span class="loc">yaml_generation/yaml_builder.py:590</span> <code>upsert_count_file()</code>: adds or replaces this table in the layer's count YAML, keeps the others</li></ul></dd><dt>Who calls it / what it calls</dt><dd>Called by generate_yaml. Uses db_rules for how to quote and cast per engine.</dd><dt>If someone asks</dt><dd><i>Why not fuzzy-match columns?</i> A wrong match would hide a real difference. <i>Why a MISSING token instead of dropping the column?</i> Fail, don't skip: the difference shows up in the report.</dd></dl></div><div class="fcard core"><h3>yaml_generation/db_rules.py</h3><div class="role">Per-engine rules: how to read a catalogue and how to write a value as text</div><dl><dt>Why this file exists</dt><dd>PostgreSQL, SQL Server and Snowflake each have different catalogues, quoting and casting. Keeping those differences in one dictionary means a new engine is one new block, not changes all over the code. No column exclusions live here: each master row names them.</dd><dt>Main pieces</dt><dd><ul><li><span class="loc">yaml_generation/db_rules.py:40</span> <code>RULES</code>: one block per engine (postgres, mssql, mysql_crm, mysql_ess, newbook, snowflake ...)</li><li><span class="loc">yaml_generation/db_rules.py:284</span> <code>SOURCE_TYPES</code>: the keys a layer may use as its source. The source can be Snowflake too (the newbook_* keys); <code>snowflake</code> itself is the target's block</li><li><span class="loc">yaml_generation/db_rules.py:296</span> <code>kind_of()</code>: data type to kind (text, number, boolean, timestamp, json)</li><li><span class="loc">yaml_generation/db_rules.py:320</span> <code>quote()</code>: quote a name the engine's way</li><li><span class="loc">yaml_generation/db_rules.py:346</span> <code>list_tables()</code>: is the schema visible? An empty listing is refused</li><li><span class="loc">yaml_generation/db_rules.py:362</span> <code>list_columns()</code>: pg_catalog for PostgreSQL, INFORMATION_SCHEMA otherwise</li><li><span class="loc">yaml_generation/db_rules.py:402</span> <code>primary_key_columns()</code>: the source primary key, used when the master row has no key cells (SHOW PRIMARY KEYS on a Snowflake source)</li></ul></dd><dt>Who calls it / what it calls</dt><dd>Called by generate_yaml (catalogue reads) and yaml_builder (casting).</dd><dt>If someone asks</dt><dd><i>Why pg_catalog?</i> It shows columns and keys even where INFORMATION_SCHEMA hides them for our role. <i>No primary key?</i> The data YAML FAILS with a log line; the count is still written.</dd></dl></div></div>
+  <h3 class="fgroup">yaml_generation/ data and tests</h3><div class="files"><div class="fcard"><h3>master_files/*.xlsx</h3><div class="role">One per layer: edge, sitelink, crm, ess, and newbook_common / _corporation / _instances / _login. Also the incremental control table: the last-run date columns, <code>layer</code> and the two incremental columns.</div><dl><dt>Why this file exists</dt><dd>The data behind filter_files.py: one row per table. Everything per table is here; there is no settings folder.</dd><dt>Main pieces</dt><dd><ul><li>Target Table Name, Source Table Name (optional), source_application, source_database (the real database: fms, DevT5000), source_schema, target_application, target_database (<code>{env}_...</code>), target_schema</li><li>Historical Source / Target Filter, Incremental Source / Target Filter (optional, one per side)</li><li>source_incremental_column / target_incremental_column: the window column per side (updated_at, dupdated ...). Either blank: that table's incremental data and count FAIL</li><li>source_key_columns / target_key_columns (optional; if both are filled they must name the same columns)</li><li>source_exclude_columns / target_exclude_columns: the <code>_fivetran_*</code> columns on a Snowflake target (and source, for Newbook); <code>uts</code> on the SiteLink source</li><li>case_insensitive_columns: compared as <code>LOWER(...)</code> on both sides (e.g. uuid)</li><li>active: <code>yes</code> puts the table in <code>--tables all</code>; a named table runs whatever it says</li><li>An old header (Historical Filter to apply, Incremental filters to apply, incremental_column, key_columns, exclude_columns) is refused with a ValueError</li></ul></dd><dt>Who calls it / what it calls</dt><dd>Read by filter_files.read()</dd><dt>If someone asks</dt><dd><i>Add a table?</i> Add a row. <i>Add an application on a known engine?</i> Its rows in that layer's workbook, if the connection can reach it. The step-by-step tab checks that.</dd></dl></div><div class="fcard"><h3>config/&lt;run_type&gt;/&lt;layer&gt;/</h3><div class="role">The YAML the generator writes and the validators read</div><dl><dt>Why this file exists</dt><dd>The hand-off between the two halves of a run: yaml_builder.py writes here, the validators read from here.</dd><dt>Main pieces</dt><dd><ul><li><code>data_validation/&lt;table&gt;.yaml</code>: one file per table, the two normalised SELECTs</li><li><code>count_validation/&lt;layer&gt;.yaml</code>: one file per layer, one entry per table</li></ul></dd><dt>Who calls it / what it calls</dt><dd>Written by yaml_builder (<code>write_data_file()</code>, <code>upsert_count_file()</code>); found by <code>utility.get_config_output_paths()</code>.</dd><dt>If someone asks</dt><dd><i>Is old YAML deleted?</i> Never. A table no longer in the workbook is logged and left as it is.</dd></dl></div><div class="fcard"><h3>tests/</h3><div class="role">Unit tests and scenario cases (pytest)</div><dl><dt>Why this file exists</dt><dd>Each module has its own test file, so a change can be checked without a database.</dd><dt>Main pieces</dt><dd><ul><li>test_filter_files, test_generate_yaml, test_yaml_builder, test_db_rules, test_json_normalize, test_schema_validator, test_fivetran_source</li><li>test_connections, test_live_postgres: need real database access</li><li>cases/ + CASES.md: end-to-end scenarios (what if the Excel says ...)</li></ul></dd><dt>Who calls it / what it calls</dt><dd>Run with <code>pytest yaml_generation/tests</code></dd><dt>If someone asks</dt><dd><i>How do we know it works?</i> Unit tests + scenario cases + the integration runs in YAML_GENERATION_TEST_ISSUES.md.</dd></dl></div></div>
+</section>
+<!-- ============================== TREE ============================== -->
+<section id="tree" class="view">
+  <h2>Code tree</h2>
+  <p class="lede">Start at <code>main.main()</code>. Click &#9656; to open a branch and see what that function calls. Click a name for the details. Yellow boxes are conditions, not functions. The coloured tag on each box is the file and line it lives at: click a file below to light up every box in that file.</p>
+  <div class="legend" id="legend"><span class="lab">Light up a file</span></div>
+  <div class="toolbar"><button id="openAll">Open all</button><button id="closeAll">Close all</button></div>
+  <div class="treewrap">
+    <ul class="tree" id="codetree"></ul>
+    <aside class="panel" id="detail"><h3>Pick a function</h3><p>Its file, what it does, what it returns and when it fails appear here.</p></aside>
+  </div>
+</section>
+
+<footer>Written from the code on branch <code>dev-ganesh-mane</code>, 5 November 2026; the <b>Add a new source</b> guide was rewritten on 11 November 2026 (templates, copy buttons, type mapping, incremental) and updated on 12 November 2026 (type mapping ignores case; clear "Fix this and run again" messages) and 13 November 2026 (a layer of its own asks whether a connector exists; the AI prompt; the standard two-sheet workbook). Updated 25 November 2026: the settings folder is gone (everything per table is in the master workbook row), per-side workbook columns, <code>--tables all</code> is the active rows; every <span class="loc">file:line</span> points at the working copy of that date. The one-page summary is <code>docs/YAML_GENERATION_VISUAL_GUIDE.html</code>.</footer>
+</main>
+
+<script>
+// ---------- tabs ----------
+document.querySelectorAll(".tabs button").forEach(function (b) {
+  b.onclick = function () {
+    document.querySelectorAll(".tabs button").forEach(function (x) { x.classList.toggle("on", x === b); });
+    document.querySelectorAll(".view").forEach(function (v) { v.classList.toggle("on", v.id === b.dataset.view); });
+  };
+});
+
+function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+// One colour per file, used by every tab: the strip in Play, the tags in the Code tree, the boxes in Files.
+var FILES = [
+  { k: "main.py", c: "#141B4D", m: /^main\.py/ },
+  { k: "utility.py", c: "#0e7490", m: /^utils\/utility\.py/ },
+  { k: "generate_yaml.py", c: "#2563eb", m: /generate_yaml\.py/ },
+  { k: "filter_files.py", c: "#7c3aed", m: /filter_files\.py/ },
+  { k: "db_rules.py", c: "#c2410c", m: /db_rules\.py/ },
+  { k: "yaml_builder.py", c: "#15803d", m: /yaml_builder\.py/ },
+  { k: "validators/", c: "#dc2626", m: /^validators\// },
+  { k: "db/", c: "#64748b", m: /^db\// },
+  { k: "json_normalize.py", c: "#0891b2", m: /json_normalize\.py/ }
+];
+function fileOf(at) { for (var i = 0; i < FILES.length; i++) if (FILES[i].m.test(at)) return FILES[i]; return null; }
+function fileByKey(k) { return FILES.filter(function (f) { return f.k === k; })[0]; }
+function locTag(p) { var f = fileOf(p); return '<span class="loc"' + (f ? ' style="--c:' + f.c + '"' : "") + ">" + p + "</span>"; }
+function fileChip(k, cls) { return '<span class="fchip ' + (cls || "") + '" data-k="' + k + '" style="--c:' + fileByKey(k).c + '">' + k + "</span>"; }
+// "text [file:line]" -> text with a location tag in the file's colour
+function fmt(s) { return esc(s).replace(/\[([^\]]+)\]/g, function (_, p) { return locTag(p); }); }
+
+// ---------- Play a run ----------
+// Each question: q, options [{label, small, set, steps, next}]. next is a question id, or "end:<id>" for an outcome.
+var Q = {
+  app: { q: "Which application are you running?", opts: [
+    { label: "Edge", small: "PostgreSQL", set: { layer: "bronze_postgres_edge", app: "Edge" },
+      steps: ["parse_arguments(): --layer_type bronze_postgres_edge picks the PostgreSQL engine [utils/utility.py:461]"], next: "yaml" },
+    { label: "SiteLink", small: "SQL Server", set: { layer: "bronze_mssql_sitelink", app: "SiteLink" },
+      steps: ["parse_arguments(): --layer_type bronze_mssql_sitelink picks the SQL Server engine [utils/utility.py:461]"], next: "yaml" },
+    { label: "Payments", small: "PostgreSQL, future", set: { layer: "bronze_postgres_edge", app: "Payments" },
+      steps: ["Same engine as Edge: its rows go in bronze_postgres_edge_master.xlsx, with their own source_database and schemas (one workbook per layer)",
+              "One run can hold Edge and Payments tables: they are grouped by location [yaml_generation/generate_yaml.py:420]"], next: "yaml" },
+    { label: "CRM", small: "MySQL", set: { layer: "bronze_mysql_crm", app: "CRM" },
+      steps: ["parse_arguments(): --layer_type bronze_mysql_crm picks the MySQL CRM layer (ESS is bronze_mysql_ess, the same way) [utils/utility.py:461]",
+              "Its rows go in bronze_mysql_crm_master.xlsx; source_schema may be blank (a MySQL database is its own schema)",
+              "Its rows say target_application MySQL CRM, so it is compared against itself until it has a Snowflake target (see the Source and target tab) [yaml_generation/filter_files.py:449]",
+              "Historical runs work; incremental runs for MySQL are not built yet (see the Add a new source tab)"], next: "yaml" },
+    { label: "Newbook", small: "Snowflake source", set: { layer: "bronze_newbook_login", app: "Newbook" },
+      steps: ["parse_arguments(): --layer_type bronze_newbook_login (or _common, _corporation, _instances): one layer per Newbook schema [utils/utility.py:461]",
+              "The source is Snowflake too: source_database {env}_NEWBOOK_AU_BRONZE, read through the cached snowflake connection [db/factory.py:53]",
+              "The key comes from SHOW PRIMARY KEYS, and both sides keep only _FIVETRAN_ACTIVE = TRUE rows [yaml_generation/db_rules.py:402]"], next: "yaml" }
+  ]},
+  yaml: { q: "Did you pass --yaml_generation?", opts: [
+    { label: "Not given", small: "default: yes", set: { yaml: "yes" },
+      steps: ["parse_arguments() fills in yes on a bronze layer [utils/utility.py:588]",
+              "main.py calls run_for_validation() before any validator [main.py:122]"], next: "filters" },
+    { label: "--yaml_generation no", small: "use the YAML on disk", set: { yaml: "no" },
+      steps: ["main.py calls tables_missing_yaml(): it checks files only, no database [main.py:189]"], next: "filters" }
+  ]},
+  filters: { q: "Did you pass --filter_files?", opts: [
+    { label: "Not given", small: "default: yes", set: { filters: "yes" },
+      steps: ["filter_files.filters(): each row's source filter cell becomes the source WHERE, its target cell the target WHERE [yaml_generation/filter_files.py:579]"], next: "tables" },
+    { label: "--filter_files no", small: "compare whole tables", set: { filters: "no" },
+      steps: ["The workbook is still read for each table's location. The filter cells are ignored."], next: "tables" }
+  ]},
+  tables: { q: "Which tables?", opts: [
+    { label: "--tables all", small: "the rows with active = yes", set: { all: true },
+      steps: ["main.py turns 'all' into the rows whose active cell is yes, before anything runs; none active: exit 1 [main.py:37]",
+              "workbook_spelling() reads them with filter_files.read(). Never the whole source schema. [yaml_generation/generate_yaml.py:363]"],
+      next: function (s) { return s.yaml === "no" ? "ondisk" : "change"; } },
+    { label: "--tables units events", small: "named tables", set: { all: false },
+      steps: ["The named tables are checked against the workbook rows; a named table runs whatever its active cell says [yaml_generation/generate_yaml.py:416]"], next: "inbook" }
+  ]},
+  inbook: { q: "Is the table listed in the master workbook?", opts: [
+    { label: "Yes", steps: ["Its row gives source_database, source_schema, the target engine (target_application), target_database and target_schema (Location) [yaml_generation/filter_files.py:151]"],
+      next: function (s) { return s.yaml === "no" ? "ondisk" : "change"; } },
+    { label: "No", next: "end:nobook",
+      steps: ["FAILED: no row in the master workbook, so its schema is not known [yaml_generation/generate_yaml.py:417]"] }
+  ]},
+  ondisk: { q: "Is its YAML already in config/?", opts: [
+    { label: "Yes", next: "end:present",
+      steps: ["Used as it is. No schema check, so a new source column is not compared until a run with yes."] },
+    { label: "No", set: { status: "NEW" },
+      steps: ["run_for_validation(create_only=True) creates only the missing YAML [main.py:195]"], next: "exists" }
+  ]},
+  change: { q: "Has the source or Snowflake structure changed since the YAML was written?", opts: [
+    { label: "No change", set: { status: "UNCHANGED" }, steps: ["The rebuilt YAML text equals the file: it is not touched"], next: "exists" },
+    { label: "A column was added, renamed or dropped", set: { status: "UPDATED" },
+      steps: ["reconcile() matches the columns by name. A column on one side only is kept and compared as missing [yaml_generation/yaml_builder.py:216]"], next: "exists" },
+    { label: "There is no YAML yet", set: { status: "NEW" }, steps: ["A new file will be written"], next: "exists" }
+  ]},
+  exists: { q: "Is the table in the source and in Snowflake, and can your role read it?", opts: [
+    { label: "Yes", steps: ["db_rules.list_columns() reads both catalogues [yaml_generation/db_rules.py:362]"], next: "pk" },
+    { label: "No", next: "end:missing",
+      steps: ["FAILED: not in the source or not in Snowflake. Its old YAML is kept, and nothing is deleted. [yaml_generation/generate_yaml.py:200]"] }
+  ]},
+  pk: { q: "Does it have a primary key, or source_key_columns / target_key_columns in its master row?", opts: [
+    { label: "Yes", steps: ["The row's key cells win; otherwise primary_key_columns() reads the key [yaml_generation/db_rules.py:402]"], next: "run" },
+    { label: "No", next: "end:nokey",
+      steps: ["The data YAML FAILS with the reason in the log. The count YAML is still written. [yaml_generation/generate_yaml.py:283]"] }
+  ]},
+  run: { q: "Which --run_type?", opts: [
+    { label: "historical", small: "default", steps: ["No time window: the whole (filtered) table is compared"], next: "end:write" },
+    { label: "incremental", next: "end:write",
+      steps: ["incremental_window() adds <column> >= :start_time AND <= :end_time: source_incremental_column on the source, target_incremental_column on the target (updated_at, dupdated ...). Either blank FAILS its incremental data and count [yaml_generation/generate_yaml.py:244]",
+              "At validation time: freshness check, then the window from the master workbook's last-run date and max(_fivetran_synced) in Snowflake [utils/utility.py:812]"] }
+  ]}
+};
+
+var END = {
+  nobook: { color: "#dc2626", title: "FAILED: exit code 1",
+    lines: ["Add a row for the table to its application's workbook. The other tables of the run are still validated."], chip: "FAILED" },
+  present: { color: "#475569", title: "PRESENT: validated as it is",
+    lines: ["The validators run on the existing YAML. To pick up a schema change, run without --yaml_generation no."], chip: "PRESENT" },
+  missing: { color: "#dc2626", title: "FAILED: exit code 1",
+    lines: ["Check the table name, source_schema, target_database and target_schema in the workbook, and the role's read access."], chip: "FAILED" },
+  nokey: { color: "#dc2626", title: "Data FAILED, count written: exit code 1",
+    lines: ["Fill source_key_columns (or target_key_columns) in the table's master workbook row, or add a primary key in the source."], chip: "FAILED" },
+  write: { color: "#166534", title: "Written, then validated", dynamic: true }
+};
+
+var ICON = { app: "&#127970;", yaml: "&#9881;&#65039;", filters: "&#128269;", tables: "&#128203;", inbook: "&#128215;", ondisk: "&#128190;",
+             change: "&#128260;", exists: "&#128272;", pk: "&#128273;", run: "&#9201;&#65039;" };
+var STRIP = ["main.py", "utility.py", "generate_yaml.py", "filter_files.py", "db_rules.py", "yaml_builder.py", "validators/"];
+var state, step, touched;
+function light(f) {
+  if (touched.indexOf(f.k) < 0) touched.push(f.k);
+  document.querySelectorAll("#strip .fchip").forEach(function (ch) {
+    ch.classList.toggle("lit", touched.indexOf(ch.dataset.k) >= 0);
+    ch.classList.toggle("now", ch.dataset.k === f.k);
+  });
+}
+function startGame() {
+  state = { status: "NEW" }; step = 0; touched = [];
+  document.getElementById("strip").innerHTML = '<span class="lab">Files this run reaches</span>' +
+    STRIP.map(function (k) { return fileChip(k); }).join('<span class="sep">&rarr;</span>');
+  document.getElementById("questions").innerHTML = "";
+  document.getElementById("trace").innerHTML = '<li class="empty">Pick an application to start.</li>';
+  ask("app");
+}
+function addTrace(lines) {
+  var t = document.getElementById("trace");
+  var empty = t.querySelector(".empty"); if (empty) empty.remove();
+  lines.forEach(function (l) {
+    var li = document.createElement("li"), m = l.match(/\[([^\]]+)\]/), f = m && fileOf(m[1]);
+    if (f) { li.style.setProperty("--c", f.c); light(f); }
+    li.innerHTML = fmt(l);
+    t.appendChild(li);
+  });
+}
+function ask(id) {
+  if (id.indexOf("end:") === 0) { return finish(id.slice(4)); }
+  var node = Q[id], card = document.createElement("div");
+  step += 1;
+  card.className = "qcard";
+  card.innerHTML = '<span class="ico">' + (ICON[id] || "") + '</span><div class="step">Question ' + step + '</div><h3>' + esc(node.q) + '</h3><div class="opts"></div><div class="picked"></div>';
+  node.opts.forEach(function (o) {
+    var b = document.createElement("button");
+    b.innerHTML = esc(o.label) + (o.small ? "<small>" + esc(o.small) + "</small>" : "");
+    b.onclick = function () {
+      Object.assign(state, o.set || {});
+      card.classList.add("done");
+      card.querySelector(".picked").textContent = "✔ " + o.label;
+      addTrace(o.steps || []);
+      ask(typeof o.next === "function" ? o.next(state) : o.next);
+    };
+    card.querySelector(".opts").appendChild(b);
+  });
+  document.getElementById("questions").appendChild(card);
+  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+function finish(id) {
+  var e = END[id], lines = e.lines || [], chip = e.chip;
+  if (e.dynamic) {
+    chip = state.status;
+    addTrace(["write_data_file() writes only when the text changed: " + state.status + " [yaml_generation/yaml_builder.py:528]",
+              "upsert_count_file() adds or replaces the table in the layer's count file [yaml_generation/yaml_builder.py:590]",
+              "validate_count(): the two counts must be equal [validators/count_validation.py:41]",
+              "validate_data(): rows sorted by the key, then DataFrame.equals() [validators/data_validation.py:156]"]);
+    lines = ["Status " + state.status + " for " + (state.app || "the table") + ". The validators run next.",
+             "Exit code 0 when every check matches, 2 when a check finds differences, 1 on a system error or a FAILED table."];
+    if (state.filters === "yes") lines.push("The row's source and target filters are in the two queries, so only part of a big table is loaded.");
+  }
+  var box = document.createElement("div");
+  box.className = "outcome";
+  box.style.background = e.color;
+  box.innerHTML = "<h3>" + (chip ? '<span class="chip c-' + chip + '">' + chip + "</span> " : "") + esc(e.title) + "</h3>" +
+    lines.map(function (l) { return "<p>" + fmt(l) + "</p>"; }).join("") +
+    (touched.length ? '<p><b>Files this run went through:</b></p><div class="touch">' +
+      STRIP.filter(function (k) { return touched.indexOf(k) >= 0; }).map(function (k) { return fileChip(k, "lit"); }).join("") + "</div>" : "") +
+    '<button class="again">↻ Play again</button>';
+  box.querySelector(".again").onclick = startGame;
+  document.getElementById("questions").appendChild(box);
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+startGame();
+
+// ---------- Code tree ----------
+// n: name, at: file:line, w: one line, d: details, r: returns, f: fails when, when: true for a condition box, k: children
+var TREE = { n: "main.main()", at: "main.py:14", w: "one run, start to end",
+  d: "The whole orchestration in one function: set up the run, make the YAML ready (generation), build the context, run the validators, write the summary, exit with 0, 1 or 2.",
+  r: "Exit code: 0 all matched, 2 differences found, 1 system error or a FAILED table [main.py:304]", k: [
+
+  { n: "1. Set up the run", at: "main.py:15", w: "run id, logger, arguments", k: [
+    { n: "generate_runid()", at: "utils/utility.py:24", w: "run_id and run_at", d: "A unique id for this run. It names the log file and the output folder." },
+    { n: "get_logger()", at: "utils/utility.py:398", w: "console logger", d: "The logger every file writes to. A file handler is added once the log path is known." },
+    { n: "parse_arguments()", at: "utils/utility.py:461", w: "the command line",
+      d: "Reads --layer_type, --tables, --environment, --run_type, the four validation flags, --yaml_generation and --filter_files. --source_schema, --target_database and --target_schema are gone: the workbook gives them.",
+      r: "args", f: "An unknown or missing argument: argparse exits with 2", k: [
+      { n: "default flags", at: "utils/utility.py:588", w: "yes on bronze, no on other layers", when: true,
+        d: "When --yaml_generation or --filter_files is not given, it is 'yes' for every bronze layer (BRONZE_LAYERS) and 'no' for silver, reports and sanity. An explicit 'yes' on another layer is refused (parser.error)." }
+    ]},
+    { n: "workbook_spelling()", at: "yaml_generation/generate_yaml.py:363", w: "'all' to the active rows; addresses becomes Addresses",
+      d: "Bronze layers [main.py:37]. 'all' becomes the rows whose active cell is yes; none active: exit 1 [main.py:40]. Named tables ignore case: the name is rewritten the way the workbook writes it, so the YAML file names match. A name not in the workbook is kept as typed (run_for_validation reports it).", k: [
+      { n: "filter_files.read()", at: "yaml_generation/filter_files.py:405", w: "the layer's workbook rows" },
+      { n: "filter_files.spelled()", at: "yaml_generation/filter_files.py:557", w: "match names without case" }
+    ]},
+    { n: "config_path and validation_dirs", at: "main.py:54", w: "historical or incremental; which validators",
+      d: "config/historical or config/incremental, and the list of validations asked for (schema, count, data, integrity)." }
+  ]},
+
+  { n: "2. Output paths and the log file", at: "main.py:73", w: "where YAML is read and results go", k: [
+    { n: "get_config_output_paths()", at: "utils/utility.py:28", w: "configpaths, outputpaths, logpath",
+      d: "Finds the YAML files for each validation and the output folders. With --yaml_generation yes it is called with no tables first (the YAML may not exist yet) and again after generation with the ready tables [main.py:169].",
+      f: "An unsupported layer_type: no log path, ValueError" },
+    { n: "add_file_handler()", at: "utils/utility.py:419", w: "validation_<run_id>.log", d: "From here every log line also goes to the run's log file, including every YAML generation line." }
+  ]},
+
+  { n: "3a. if --yaml_generation yes", at: "main.py:112", w: "the default on bronze", when: true,
+    d: "The YAML of every requested table is checked against the live source and Snowflake structure, rewritten where it differs, before any validator runs. Only the tables that are ready are validated. With data and count both 'no', the YAML is still written for both kinds (generate only).", k: [
+    { n: "run_for_validation()", at: "yaml_generation/generate_yaml.py:375", w: "the orchestrator of YAML generation",
+      d: "Reads the workbook, groups the tables by location, takes each row's rules, opens the connections, reads the filters, and calls generate() once per location.",
+      r: "(results, ready_tables). results are (table, kind, status, detail) rows.",
+      f: "Raises ValueError, with nothing written, for a bad argument, a bad workbook row or header, or a connection that cannot open. main.py logs only its message (no traceback), starting 'Fix this and run again:', and exits 1 [main.py:137]. Any other error is logged with its traceback [main.py:145].", k: [
+
+      { n: "check the layer", at: "yaml_generation/generate_yaml.py:395", w: "bronze_postgres_edge to postgres", when: true,
+        d: "The engine must be in db_rules.SOURCE_TYPES (postgres, mssql, athena, redshift, mysql_crm, mysql_ess, newbook_common, newbook_corporation, newbook_instances, newbook_login). The newbook_* keys are Snowflake sources." },
+      { n: "resolve_args()  (flags only)", at: "yaml_generation/generate_yaml.py:92", w: "check the flags",
+        d: "Refuses data and count both 'no', and 'all' mixed with names. Checks --environment against ENV_TOKENS (dev DEV, stg STG, qat QAT, prod PRD, local DEV).",
+        f: "An unknown --environment" },
+      { n: "config_dir_for()", at: "yaml_generation/generate_yaml.py:343", w: "config/<run_type>/<layer>", d: "Where the YAML is written, and where main.py reads it." },
+
+      { n: "filter_files.read()", at: "yaml_generation/filter_files.py:405", w: "the source of truth",
+        d: "Reads the layer's workbook from master_files/ (&lt;layer&gt;_master.xlsx, e.g. bronze_postgres_edge_master.xlsx, bronze_newbook_login_master.xlsx). One Row per table: its Location, the source and target filter cells for this run type, the two incremental columns, a TableRule (key, source and target exclusions, case_insensitive_columns) and active.",
+        r: "{table: Row}", f: "No workbook for the layer, the file or sheet missing, an old header, a blank location cell, a source_database that is an engine name, a target_application that is not an engine, a Snowflake target_database without {env}, source and target key columns that differ. The error names the file and row.", k: [
+        { n: "_sheet_rows()", at: "yaml_generation/filter_files.py:376", w: "find the sheet with the columns",
+          d: "The first sheet that has 'Target Table Name' and the six location columns. Other sheets (Count, Testing) are ignored.", k: [
+          { n: "_header()", at: "yaml_generation/filter_files.py:365", w: "match headers loosely",
+            d: "Trims, lower-cases and drops a trailing dot, so 'Historical Source Filter.' matches." }
+        ]},
+        { n: "OLD_HEADERS", at: "yaml_generation/filter_files.py:426", w: "an old header is refused", when: true,
+          d: "Historical Filter to apply, Incremental filters to apply, incremental_column, key_columns, exclude_columns: ValueError naming the new per-side columns, so a filter is never dropped without a word." },
+        { n: "FILTER_HEADERS[run_type]", at: "yaml_generation/filter_files.py:131", w: "which filter columns", when: true,
+          d: "historical reads 'Historical Source Filter' and 'Historical Target Filter', incremental the two Incremental ones. A missing column is a warning: that side gets no filter." },
+        { n: "engine_of()", at: "yaml_generation/filter_files.py:370", w: "PostgreSQL to postgres, MySQL CRM to mysql_crm",
+          d: "Maps the workbook's engine name to a db_rules.RULES key, by label or key, in any case. Used on target_application: the result is the target engine (Location.target_type).", r: "postgres, mssql, snowflake, mysql_crm ... or None" },
+        { n: "{env} check", at: "yaml_generation/filter_files.py:468", w: "a Snowflake target_database must hold {env}", when: true,
+          d: "Without {env}, every environment would be compared against one database, so the row is refused. Another target (e.g. MySQL CRM) needs none." },
+        { n: "duplicate table", at: "yaml_generation/filter_files.py:471", w: "first row wins", when: true, d: "A table listed twice (any case) keeps its first row; the second is logged and ignored." },
+        { n: "Location / TableRule / Row", at: "yaml_generation/filter_files.py:151", w: "where a table lives, and its rules",
+          d: "Location = application, engine, source database and schema, target database ({env} kept) and schema, and the target engine (target_type, from target_application). TableRule = key_columns, source_exclude, target_exclude, case_insensitive. Row = table, Location, source and target filter cells, label (file and row number for messages), the two incremental columns, target table, rule, active." }
+      ]},
+      { n: "requested tables", at: "yaml_generation/generate_yaml.py:416", w: "'all' or the named ones", when: true,
+        d: "'all' is the rows whose active cell is yes (main.py has already passed them by name). Named tables are matched without case (spelled). A named table with no row is FAILED here: without a row its schema is not known." },
+      { n: "group by location", at: "yaml_generation/generate_yaml.py:419", w: "one group per application and schema",
+        d: "Tables with the same Location are generated together, so one run can hold tables of several applications or schemas on the same engine." },
+
+      { n: "table rules", at: "yaml_generation/generate_yaml.py:425", w: "per location: each row's TableRule",
+        d: "Key, source and target exclusions and case_insensitive_columns, straight from the master rows. Nothing else is read: no settings folder, no exclusions in db_rules." },
+      { n: "get_database()  x2", at: "db/factory.py:15", w: "source and Snowflake connections",
+        d: "The same cached connections the validators use later, from creds/<env>.yaml. Snowflake opens a browser for SSO once.", f: "A missing creds file or block: ValueError, exit 1" },
+
+      { n: "if --filter_files yes", at: "yaml_generation/generate_yaml.py:438", w: "read the filter cells", when: true,
+        d: "With --filter_files no, the locations are still read from the workbook, but every table is compared in full.", k: [
+        { n: "filter_files.filters()", at: "yaml_generation/filter_files.py:579", w: "two filter cells to two WHEREs",
+          d: "For each requested row: an empty cell or 'compare full' means no filter on that side. Otherwise the source cell becomes the source WHERE and the target cell the target WHERE, each written for that row's own location. A filter on one side only is a warning.",
+          r: "{table: (source_where, target_where)}", f: "A cell it cannot read is logged with file and row, and that table FAILS (an empty or compare full cell loads it in full)", k: [
+          { n: "_count_statement()", at: "yaml_generation/filter_files.py:390", w: "add 'select count(*) from'", d: "A cell holds 'units j join ... where ...'. The prefix is added so it reads as one statement." },
+          { n: "BASE_TABLE check", at: "yaml_generation/filter_files.py:200", w: "the cell is about this table", when: true, d: "A cell whose FROM names another table is refused (the target cell may use the target name)." },
+          { n: "convert()", at: "yaml_generation/filter_files.py:342", w: "joins to sub-selects",
+            d: "Each join becomes 'column IN (SELECT id FROM schema.table WHERE ...)'. The Snowflake side uses {env}_DB.SCHEMA and adds _FIVETRAN_ACTIVE = TRUE inside every sub-select.", k: [
+            { n: "_plan()", at: "yaml_generation/filter_files.py:254", w: "parse the statement", d: "Reads the table, its alias, its joins and its AND conditions (_split_and, _masked keep quoted text safe).", f: "Refused: OR, BETWEEN, outer joins, subqueries, quoted names, bind parameters" },
+            { n: "_where()", at: "yaml_generation/filter_files.py:328", w: "write one side", d: "Writes the conditions for one side, nesting a sub-select for each join." }
+          ]},
+          { n: "check_filter()  x2", at: "yaml_generation/yaml_builder.py:88", w: "refuse unsafe text", d: "Refuses ; { } -- /* */ and line breaks. The Snowflake side may hold {env}." }
+        ]}
+      ]},
+
+      { n: "for each location", at: "yaml_generation/generate_yaml.py:446", w: "one group at a time", when: true,
+        d: "resolve_args() again with the group's schemas and Snowflake database: {env}_EDGE_BRONZE becomes DEV_EDGE_BRONZE to read the catalogue, and {env} is kept for the YAML. A ValueError FAILS that group's tables; the next group still runs.", k: [
+        { n: "resolve_args()  (with location)", at: "yaml_generation/generate_yaml.py:453", w: "fill {env}" },
+        { n: "generate()", at: "yaml_generation/generate_yaml.py:117", w: "write the YAML for one group",
+          d: "For each table: read both column lists, match them, add filters and the window, find the key, write the data YAML and collect the count entry. One table failing does not stop the others. Nothing is deleted.",
+          r: "results rows: NEW, UPDATED, UNCHANGED, PRESENT or FAILED", k: [
+          { n: "db_rules.list_tables()  x2", at: "yaml_generation/db_rules.py:346", w: "are both schemas visible?",
+            d: "Lists the source schema and the Snowflake schema. An empty listing means a wrong schema or no access: refused before anything is written.", f: "Empty listing: ValueError for the group" },
+          { n: "for each table", at: "yaml_generation/generate_yaml.py:173", w: "the per-table steps", when: true, k: [
+            { n: "rule + filters", at: "yaml_generation/generate_yaml.py:175", w: "the row's rule and filters", when: true,
+              d: "The row's TableRule (matched without case) and its source and target filters. A table with no filter is compared in full (logged)." },
+            { n: "if create_only and the YAML exists", at: "yaml_generation/generate_yaml.py:184", w: "--yaml_generation no", when: true,
+              d: "The table is PRESENT and is not read or rewritten (data_file_path, count_table_names)." },
+            { n: "TableSpec", at: "yaml_generation/yaml_builder.py:108", w: "the table pair", d: "Source type, schema, table, Snowflake database ({env}), schema. Snowflake holds the name in upper case." },
+            { n: "db_rules.list_columns()  x2", at: "yaml_generation/db_rules.py:362", w: "both catalogues",
+              d: "PostgreSQL from pg_catalog; SQL Server, MySQL and Snowflake from INFORMATION_SCHEMA (a Snowflake source through its own database). Names and data types.", f: "No columns on a side: the table is FAILED (not there, or no read access); its YAML is left as it is" },
+            { n: "reconcile()", at: "yaml_generation/yaml_builder.py:216", w: "match the columns",
+              d: "Normalises the names and matches them exactly. Applies each side's exclusions (the row's source_exclude_columns and target_exclude_columns): status EXCLUDED. A column on one side only is kept and compared with a MISSING token, so its rows differ (fail, don't skip).", k: [
+              { n: "normalize_name()", at: "yaml_generation/yaml_builder.py:71", w: "Unit Name to unit_name" },
+              { n: "db_rules.kind_of()", at: "yaml_generation/db_rules.py:296", w: "type to kind", d: "text, number, boolean, timestamp, json ..." },
+              { n: "comparability_problems()", at: "yaml_generation/yaml_builder.py:261", w: "types that cannot be text", d: "For example the SQL Server rowversion. The table is FAILED unless the column is excluded." }
+            ]},
+            { n: "plain_text_columns()", at: "yaml_generation/yaml_builder.py:441", w: "warn: compared as plain text", d: "Columns with no special rule; logged because they may FAIL on format." },
+            { n: "if --run_type incremental", at: "yaml_generation/generate_yaml.py:244", w: "add the window", when: true,
+              d: "Window columns: the row's source_incremental_column on the source and target_incremental_column on the target. Either blank: the table's incremental data and count FAIL, with the reason in the log.", k: [
+              { n: "incremental_window()", at: "yaml_generation/yaml_builder.py:181", w: ">= :start_time AND <= :end_time",
+                d: "The same window on both sides, each on its own column. If the column is missing on a side it is still written by name, so the query fails there (logged).", k: [
+                { n: "window_condition()", at: "yaml_generation/yaml_builder.py:170", w: "the SQL text of the window" }
+              ]}
+            ]},
+            { n: "if data validation", at: "yaml_generation/generate_yaml.py:267", w: "the data YAML", when: true, k: [
+              { n: "db_rules.primary_key_columns()", at: "yaml_generation/db_rules.py:402", w: "the row key",
+                d: "The row's source_key_columns / target_key_columns win. Otherwise the source primary key (SHOW PRIMARY KEYS for a Snowflake source), less any excluded column." },
+              { n: "missing_key_columns()", at: "yaml_generation/yaml_builder.py:282", w: "key on both sides?", f: "No key, or a key column not on both sides: the data YAML FAILS with a log line; the count is still written" },
+              { n: "build_data_entry()", at: "yaml_generation/yaml_builder.py:387", w: "the two SELECTs",
+                d: "One normalised SELECT per side: each value becomes text the same way on both sides (booleans, timestamps, NULL token). case_insensitive_columns are wrapped in LOWER(...) on both sides (a name not compared is a warning). json, jsonb, hstore are listed in json_columns.", k: [
+                { n: "key_expression()", at: "yaml_generation/yaml_builder.py:288", w: "sourcecolumn / targetcolumn" },
+                { n: "side_item() / value_expression()", at: "yaml_generation/yaml_builder.py:372", w: "one column as text", d: "Uses the engine's casting rules from db_rules.RULES and quote()." },
+                { n: "source_ref() / target_ref()", at: "yaml_generation/yaml_builder.py:353", w: "schema.table and {env}_DB.SCHEMA.TABLE" },
+                { n: "_select() / _checked()", at: "yaml_generation/yaml_builder.py:335", w: "assemble and check the SQL", d: "Adds the filters and the window (Filters.source_parts / target_parts) and the Fivetran filter on Snowflake." },
+                { n: "flattened_columns()", at: "yaml_generation/yaml_builder.py:379", w: "json_columns" }
+              ]},
+              { n: "data_header()", at: "yaml_generation/yaml_builder.py:451", w: "comment lines at the top", d: "Key, column matching summary (excluded columns under 'Excluded (master file)'), filters and the time stamp, as comments in the YAML." },
+              { n: "write_data_file()", at: "yaml_generation/yaml_builder.py:528", w: "NEW / UPDATED / UNCHANGED",
+                d: "config/<run_type>/<layer>/data_validation/<table>.yaml. Compares with the file ignoring the stamp line; writes only when the text differs." }
+            ]},
+            { n: "if count validation", at: "yaml_generation/generate_yaml.py:305", w: "collect the count entry", when: true, k: [
+              { n: "build_count_entry()", at: "yaml_generation/yaml_builder.py:420", w: "two count(*) queries", d: "Same filters and window as the data query." }
+            ]},
+            { n: "except: one table failed", at: "yaml_generation/generate_yaml.py:307", w: "the batch goes on", when: true, d: "Unexpected error: the table is FAILED, logged with the traceback." }
+          ]},
+          { n: "other_environment_tables()", at: "yaml_generation/yaml_builder.py:675", w: "warn: other env in count file" },
+          { n: "upsert_count_file()", at: "yaml_generation/yaml_builder.py:590", w: "the layer's count file",
+            d: "Adds or replaces the tables in count_validation/&lt;layer&gt;.yaml and keeps every other table. Writes only when something changed.", r: "NEW / UPDATED / UNCHANGED per table" }
+        ]},
+        { n: "if --tables all", at: "yaml_generation/generate_yaml.py:471", w: "YAML not in the workbook", when: true,
+          d: "generated_tables(): a generated YAML whose table is no longer in the workbook is logged, left unchanged (never deleted) and not validated. Only when 'all' reaches run_for_validation() itself: main.py now passes the active rows by name." }
+      ]},
+      { n: "log every result", at: "yaml_generation/generate_yaml.py:484", w: "YAML <status> <table> <kind>" },
+      { n: "ready_tables", at: "yaml_generation/generate_yaml.py:490", w: "what the validators get", when: true,
+        d: "A table is ready when it has no table-level FAILED, at least one NEW, UPDATED, UNCHANGED or PRESENT, and its count (if asked) is ready. A FAILED data YAML does not block the count." }
+    ]},
+    { n: "back in main.py", at: "main.py:157", w: "use the results", when: true,
+      d: "Not-ready tables are logged as 'Not validated'. Any FAILED sets system_error (exit 1 at the end). No ready table: exit 1 now. Then get_config_output_paths() again with the ready tables, and the data YAML list keeps only the tables whose data YAML is ready." }
+  ]},
+
+  { n: "3b. if --yaml_generation no", at: "main.py:186", w: "use the YAML on disk", when: true,
+    d: "Bronze. The tables are names here, also for 'all' (main.py turned it into the active rows), so a missing YAML is created; one that exists is used as it is.", k: [
+    { n: "tables_missing_yaml()", at: "yaml_generation/generate_yaml.py:348", w: "files only, no database", d: "The named tables whose data file or count entry is missing." },
+    { n: "run_for_validation(create_only=True)", at: "main.py:195", w: "create only the missing ones", d: "Same path as 3a. Existing YAML is PRESENT and left alone." },
+    { n: "drop FAILED, re-read paths", at: "main.py:218", w: "validate what has YAML", d: "FAILED tables are removed and set system_error. A data YAML that is still not there is logged and left out." }
+  ]},
+
+  { n: "4. Build the context", at: "main.py:246", w: "what every validator reads", k: [
+    { n: "data_context()", at: "utils/utility.py:605", w: "DataContext dataclass",
+      d: "run_id, run_at, validation_dirs, layer_type, outputpaths, configpaths, BASE_DIR, environment, tables (the ready list), run_type, report_pack." },
+    { n: "schema_ctx", at: "main.py:265", w: "the tables as requested", d: "Schema validation gets the requested tables (so a FAILED table is still reported); count and data get the ready list." }
+  ]},
+
+  { n: "5. Run the validators", at: "main.py:284", w: "in the order asked", d: "Each returns (failures, system_error). A crash is logged and counts as a system error; the next validator still runs.", k: [
+    { n: "validate_integrity()", at: "validators/integrity_check.py:40", w: "sanity layer only", when: true },
+    { n: "validate_schema()", at: "validators/schema_validation.py:20", w: "column structure", d: "Reads the schema YAML, queries both catalogues, drops each side's master-row exclude columns, writes create_summary_schema()." },
+    { n: "validate_count()", at: "validators/count_validation.py:41", w: "two numbers", d: "Reads count_validation/<layer>.yaml. Runs both count queries; PASS when they are equal.", k: [
+      { n: "get_database()", at: "db/factory.py:15", w: "same cached connections" },
+      { n: "if incremental: get_incremental_dates()", at: "utils/utility.py:812", w: "fill :start_time and :end_time", when: true, k: [
+        { n: "check_freshness()", at: "utils/utility.py:625", w: "is Snowflake recent enough?", d: "max(source_incremental_column) on the source and max(target_incremental_column) on the target, from the table's workbook row: source_database.source_schema.table and target_database.target_schema.TABLE. More than 50 hours apart fails. No branch per layer.", f: "RuntimeError: freshness check failed. A blank incremental column or source_schema (MySQL) makes the query fail" },
+        { n: "get_dates()", at: "utils/utility.py:665", w: "master workbook + Snowflake",
+          d: "Previous sync date: the table's count/data_validation_last_run_date in the master workbook (row matched on the lower-case Target Table Name and layer). Then max(_fivetran_synced) in Snowflake, and the min/max of the row's target_incremental_column over the rows synced in between. The target comes from the row's target_database and target_schema: no branch per layer.", f: "No last-run date for the table: seed a value first. No new sync or no new rows: the table is skipped." }
+      ]},
+      { n: "DataFrame.equals()", at: "validators/count_validation.py:159", w: "PASS or FAIL" },
+      { n: "create_summary_count()", at: "validators/count_validation.py:15", w: "the summary row" },
+      { n: "update_control_table()", at: "utils/utility.py:783", w: "move the window forward", d: "Incremental only: writes the new sync date into the master workbook (ctx.masterfilepath, &lt;layer&gt;_master.xlsx), on PASS and on FAIL." }
+    ]},
+    { n: "validate_data()", at: "validators/data_validation.py:17", w: "row by row", d: "Reads each data YAML, runs both SELECTs, compares the rows.", r: "PASS, or FAIL with missing rows and per-column differences in the output Excel", k: [
+      { n: "if incremental: get_incremental_dates()", at: "utils/utility.py:812", w: "same window as count", when: true },
+      { n: "astype(str) + lower-case columns", at: "validators/data_validation.py:139", w: "both sides as text" },
+      { n: "flatten_columns()", at: "utils/json_normalize.py:88", w: "json, jsonb, hstore", d: "Only for json_columns in a generated YAML: compared as flattened text, so key order and spacing do not matter." },
+      { n: "set_index(key) + sort", at: "validators/data_validation.py:148", w: "line rows up by key" },
+      { n: "DataFrame.equals()", at: "validators/data_validation.py:156", w: "PASS or FAIL", k: [
+        { n: "on FAIL: index.difference() / compare()", at: "validators/data_validation.py:189", w: "missing in source / target, mismatches", d: "Written to the output Excel per table." }
+      ]},
+      { n: "create_summary()", at: "utils/utility.py:339", w: "the summary row and Excel" },
+      { n: "update_control_table()", at: "utils/utility.py:783", w: "incremental only", when: true }
+    ]}
+  ]},
+
+  { n: "6. Finish", at: "main.py:294", w: "duration, failure counts, exit", k: [
+    { n: "close_all_databases()", at: "db/factory.py:89", w: "close the cached connections" },
+    { n: "sys.exit()", at: "main.py:313", w: "0 / 2 / 1", d: "1 when any system error or FAILED table, else 2 when any validation failed, else 0." }
+  ]}
+]};
+
+var uid = 0;
+function build(node, parent) {
+  var li = document.createElement("li"), id = "n" + (uid++);
+  var hasKids = node.k && node.k.length;
+  var f = node.at && fileOf(node.at);
+  li.innerHTML = '<span class="node' + (node.when ? " when" : "") + '" id="' + id + '"' + (f ? ' data-k="' + f.k + '" style="--c:' + f.c + '"' : "") +
+    '><span class="tog">' + (hasKids ? "▸" : "•") + '</span><span class="fn">' + esc(node.n) + '</span><span class="what">' + esc(node.w || "") + "</span>" +
+    (f ? '<span class="ftag">' + esc(node.at.split("/").pop()) + "</span>" : "") + "</span>";
+  parent.appendChild(li);
+  var span = li.firstChild;
+  var ul = null;
+  if (hasKids) {
+    ul = document.createElement("ul"); ul.className = "hidden"; li.appendChild(ul);
+    node.k.forEach(function (c) { build(c, ul); });
+  }
+  span.onclick = function () {
+    if (ul) { ul.classList.toggle("hidden"); span.querySelector(".tog").textContent = ul.classList.contains("hidden") ? "▸" : "▾"; }
+    document.querySelectorAll(".node.sel").forEach(function (x) { x.classList.remove("sel"); });
+    span.classList.add("sel");
+    show(node);
+  };
+}
+function show(node) {
+  var html = "<h3>" + esc(node.n) + "</h3>" + (node.at ? locTag(esc(node.at)) : "") + "<dl>";
+  html += "<dt>What it does</dt><dd>" + fmt(node.d || node.w || "") + "</dd>";
+  if (node.r) html += "<dt>Returns</dt><dd>" + fmt(node.r) + "</dd>";
+  if (node.f) html += "<dt>Fails when</dt><dd>" + fmt(node.f) + "</dd>";
+  if (node.k) html += "<dt>Calls</dt><dd>" + node.k.map(function (c) { return "<code>" + esc(c.n) + "</code>"; }).join(", ") + "</dd>";
+  document.getElementById("detail").innerHTML = html + "</dl>";
+}
+build(TREE, document.getElementById("codetree"));
+// Open the root so the first level shows.
+document.querySelector("#codetree > li > .node").click();
+function setAll(open) {
+  document.querySelectorAll("#codetree ul").forEach(function (u) { u.classList.toggle("hidden", !open); });
+  document.querySelectorAll("#codetree .node").forEach(function (n) {
+    if (n.parentNode.querySelector("ul")) n.querySelector(".tog").textContent = open ? "▾" : "▸";
+  });
+}
+document.getElementById("openAll").onclick = function () { setAll(true); };
+document.getElementById("closeAll").onclick = function () { setAll(false); focusFile(null); };
+// The file legend: click a file to light up its boxes and open the branches that hold them.
+var focused = null;
+FILES.forEach(function (f) {
+  if (!document.querySelector('#codetree .node[data-k="' + f.k + '"]')) return;
+  var b = document.createElement("button");
+  b.className = "fchip lit"; b.dataset.k = f.k; b.style.setProperty("--c", f.c); b.textContent = f.k;
+  b.onclick = function () { focusFile(focused === f.k ? null : f.k); };
+  document.getElementById("legend").appendChild(b);
+});
+function focusFile(k) {
+  focused = k;
+  document.getElementById("codetree").classList.toggle("focus", !!k);
+  document.querySelectorAll("#legend .fchip").forEach(function (b) { b.classList.toggle("now", b.dataset.k === k); });
+  document.querySelectorAll("#codetree .node").forEach(function (n) {
+    var on = !!k && n.dataset.k === k;
+    n.classList.toggle("hl", on);
+    if (!on) return;
+    for (var el = n.parentNode.parentNode; el.id !== "codetree"; el = el.parentNode) {
+      if (el.tagName === "UL") { el.classList.remove("hidden"); el.parentNode.querySelector(".tog").textContent = "▾"; }
+    }
+  });
+}
+
+// ---------- Files: the map ----------
+// Boxes: id, x, y, file key (colour), title, subtitle, card (the h3 of its card below), data (dashed: read or written, not code).
+var NODES = [
+  { id: "main", x: 30, y: 210, k: "main.py", t: "main.py", s: "entry point, one run", card: "main.py" },
+  { id: "utility", x: 30, y: 440, k: "utility.py", t: "utils/utility.py", s: "flags, paths, window", card: "utils/utility.py" },
+  { id: "generate", x: 300, y: 210, k: "generate_yaml.py", t: "generate_yaml.py", s: "the orchestrator", card: "yaml_generation/generate_yaml.py" },
+  { id: "validators", x: 300, y: 440, k: "validators/", t: "validators/", s: "schema, count, data", card: "validators/" },
+  { id: "filter", x: 600, y: 20, k: "filter_files.py", t: "filter_files.py", s: "where tables live, their rules", card: "yaml_generation/filter_files.py" },
+  { id: "dbrules", x: 600, y: 240, k: "db_rules.py", t: "db_rules.py", s: "read the catalogues", card: "yaml_generation/db_rules.py" },
+  { id: "builder", x: 600, y: 350, k: "yaml_builder.py", t: "yaml_builder.py", s: "build the YAML", card: "yaml_generation/yaml_builder.py" },
+  { id: "master", x: 880, y: 20, k: "filter_files.py", t: "master_files/", s: "<layer>_master.xlsx", card: "master_files/*.xlsx", data: true },
+  { id: "dbs", x: 880, y: 240, k: "db_rules.py", t: "Source + Snowflake", s: "catalogues: columns, keys", card: "yaml_generation/db_rules.py", data: true },
+  { id: "config", x: 880, y: 350, k: "yaml_builder.py", t: "config/", s: "data + count YAML", card: "config/", data: true }
+];
+var EDGES = [
+  { id: "e1", d: "M120,272 L120,436", l: "1 flags", x: 128, y: 360, a: "start" },
+  { id: "e2", d: "M210,241 L296,241", l: "2 make YAML", x: 253, y: 232 },
+  { id: "e3", d: "M480,241 C545,241 540,51 596,51", l: "3 workbook", x: 592, y: 42, a: "end" },
+  { id: "e4", d: "M480,241 C545,241 540,271 596,271", l: "4 columns", x: 592, y: 292, a: "end" },
+  { id: "e5", d: "M480,241 C545,241 540,381 596,381", l: "5 write", x: 592, y: 372, a: "end" },
+  { id: "d1", d: "M780,51 L876,51", l: "reads", x: 828, y: 43 },
+  { id: "d2", d: "M780,271 L876,271", l: "queries", x: 828, y: 263 },
+  { id: "d3", d: "M780,381 L876,381", l: "writes", x: 828, y: 373 },
+  { id: "e6", d: "M170,272 C170,370 390,360 390,436", l: "6 validate", x: 262, y: 352 },
+  { id: "e7", d: "M970,412 C970,480 700,471 484,471", l: "7 read the YAML", x: 760, y: 463 },
+  { id: "e8", d: "M300,471 L214,471", l: "8 window", x: 257, y: 462 }
+];
+// One hop of "Play the flow": the boxes and arrows it lights, and what happens.
+var TOUR = [
+  { n: ["main"], e: [], t: "You run one command, `python main.py --layer_type bronze_postgres_edge --tables units ...`. **main.py** runs the whole thing, start to end." },
+  { n: ["main", "utility"], e: ["e1"], t: "**1.** main.py asks `utility.parse_arguments()` for the flags. On a layer in `BRONZE_LAYERS`, `--yaml_generation` and `--filter_files` default to yes." },
+  { n: ["main", "generate"], e: ["e2"], t: "**2.** main.py calls `generate_yaml.run_for_validation()` before any validator. **generate_yaml.py** is the only YAML generation file main.py talks to." },
+  { n: ["generate", "filter", "master"], e: ["e3", "d1"], t: "**3.** `filter_files.read()` opens the layer's master workbook. A table's row says where it lives (database, schema, Snowflake name) and holds everything else for it: the source and target filters, window columns, key, excluded columns and `active`." },
+  { n: ["generate", "dbrules", "dbs"], e: ["e4", "d2"], t: "**4.** **db_rules.py** reads the columns and the primary key from the source catalogue and from Snowflake." },
+  { n: ["generate", "builder", "config"], e: ["e5", "d3"], t: "**5.** **yaml_builder.py** matches the columns, writes the two SELECTs and the count queries, and saves them in `config/`: NEW, UPDATED or UNCHANGED." },
+  { n: ["main", "validators", "config"], e: ["e6", "e7"], t: "**6, 7.** Back in main.py, the **validators** read that YAML, run both sides and compare the count and the rows." },
+  { n: ["validators", "utility"], e: ["e8"], t: "**8.** For `--run_type incremental`, **utility.py** gives the window (`:start_time`, `:end_time`) from the master workbook's last-run date and the Fivetran sync columns in Snowflake." },
+  { n: ["main"], e: [], t: "main.py writes the summary and exits: **0** all matched, **2** differences, **1** a FAILED table or a system error. Click any box to read about its file." }
+];
+(function drawMap() {
+  var svg = document.getElementById("map"), NS = "http://www.w3.org/2000/svg", html = "";
+  EDGES.forEach(function (e) {
+    html += '<g class="ed" id="' + e.id + '"><path d="' + e.d + '" marker-end="url(#ah)"></path>' +
+            '<text x="' + e.x + '" y="' + e.y + '" text-anchor="' + (e.a || "middle") + '">' + esc(e.l) + "</text></g>";
+  });
+  NODES.forEach(function (n) {
+    html += '<g class="nd' + (n.data ? " data" : "") + '" id="m-' + n.id + '" style="--c:' + fileByKey(n.k).c + '" tabindex="0">' +
+            '<rect x="' + n.x + '" y="' + n.y + '" width="180" height="62" rx="12"></rect>' +
+            '<text class="t" x="' + (n.x + 90) + '" y="' + (n.y + 27) + '" text-anchor="middle">' + esc(n.t) + "</text>" +
+            '<text class="s" x="' + (n.x + 90) + '" y="' + (n.y + 47) + '" text-anchor="middle">' + esc(n.s) + "</text></g>";
+  });
+  svg.innerHTML = '<defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">' +
+                  '<path d="M0,0 L10,5 L0,10 z" fill="#8a93b5"></path></marker></defs>' + html;
+  NODES.forEach(function (n) {
+    var g = document.getElementById("m-" + n.id);
+    g.onclick = function () { tourStop(); pickCard(n); };
+    g.onkeydown = function (ev) { if (ev.key === "Enter") g.onclick(); };
+  });
+})();
+document.querySelectorAll("#files .loc").forEach(function (t) { var f = fileOf(t.textContent); if (f) t.style.setProperty("--c", f.c); });
+// Name each file card by its heading, so a box can open its card.
+document.querySelectorAll("#files .fcard").forEach(function (c) { c.dataset.name = c.querySelector("h3").textContent; });
+function pickCard(n) {
+  var sec = document.getElementById("files"), c = fileByKey(n.k).c;
+  document.querySelectorAll("#map .nd").forEach(function (g) { g.classList.toggle("on", g.id === "m-" + n.id); });
+  document.querySelectorAll("#files .fcard").forEach(function (card) {
+    var on = card.dataset.name.indexOf(n.card) === 0;
+    card.classList.toggle("sel", on);
+    if (on) card.style.setProperty("--c", c);
+  });
+  sec.classList.add("pick");
+  document.getElementById("caption").innerHTML = gfmt("**" + n.t + "**: " + n.s + ". Its card is below." + (n.id === "dbs" ? " The catalogues are read by db_rules.py." : ""));
+}
+var tourAt = -1, tourTimer = null;
+function tourShow(i) {
+  tourAt = Math.max(0, Math.min(TOUR.length - 1, i));
+  var h = TOUR[tourAt], svg = document.getElementById("map");
+  svg.classList.add("touring");
+  document.getElementById("files").classList.remove("pick");
+  document.querySelectorAll("#map .nd").forEach(function (g) { g.classList.toggle("on", h.n.indexOf(g.id.slice(2)) >= 0); });
+  document.querySelectorAll("#map .ed").forEach(function (g) { g.classList.toggle("on", h.e.indexOf(g.id) >= 0); });
+  document.getElementById("caption").innerHTML = gfmt(h.t);
+  document.getElementById("tourCount").textContent = "Hop " + (tourAt + 1) + " of " + TOUR.length;
+}
+function tourStop() {
+  clearInterval(tourTimer); tourTimer = null;
+  document.getElementById("tourPlay").innerHTML = "&#9654; Play the flow";
+  document.getElementById("map").classList.remove("touring");
+  document.querySelectorAll("#map .ed").forEach(function (g) { g.classList.remove("on"); });
+}
+document.getElementById("tourPlay").onclick = function () {
+  if (tourTimer) return tourStop();
+  tourShow(tourAt >= TOUR.length - 1 ? 0 : tourAt + 1);
+  this.innerHTML = "&#10074;&#10074; Pause";
+  tourTimer = setInterval(function () {
+    if (tourAt >= TOUR.length - 1) { tourStop(); document.getElementById("map").classList.add("touring"); tourShow(tourAt); return; }
+    tourShow(tourAt + 1);
+  }, 3600);
+};
+document.getElementById("tourNext").onclick = function () { clearInterval(tourTimer); tourTimer = null; document.getElementById("tourPlay").innerHTML = "&#9654; Play the flow"; tourShow(tourAt + 1); };
+document.getElementById("tourPrev").onclick = function () { clearInterval(tourTimer); tourTimer = null; document.getElementById("tourPlay").innerHTML = "&#9654; Play the flow"; tourShow(tourAt - 1); };
+document.getElementById("showAll").onclick = function () {
+  tourStop();
+  document.getElementById("files").classList.remove("pick");
+  document.querySelectorAll("#map .nd").forEach(function (g) { g.classList.remove("on"); });
+  document.querySelectorAll("#files .fcard").forEach(function (c) { c.classList.remove("sel"); });
+  document.getElementById("caption").innerHTML = "Every file is listed below. Press <b>Play the flow</b>, or click a box.";
+};
+
+// ---------- Add a new source: a step-by-step conversation ----------
+// The guide asks what is being added and a few real names, builds a plan (plan() below), then shows one step at a time.
+// A step is { t: title, min: minutes, files: [...], body: [...], blocks: [{label, text}], code, sheet: {name, head, rows},
+//             download: true, warn: [...], check, optional, ask: [{label, stop}] }.
+// Every block and sheet gets a Copy button; sheet rows are copied tab-separated, so they paste into Excel cells.
+// Text: `code` and [file:line] are formatted; **bold** is bold. Every file:line was read from the working copy on 2026-11-25.
+var PRESETS = {
+  Edge: { app: "Edge", engine: "postgres", label: "PostgreSQL", layer: "bronze_postgres_edge", workbook: "bronze_postgres_edge_master.xlsx",
+          db: "fms", schema: "public", tdb: "{env}_EDGE_BRONZE", tschema: "STOREDGE_FMS_PUBLIC", incol: "updated_at", table: "units" },
+  SiteLink: { app: "SiteLink", engine: "mssql", label: "SQL Server", layer: "bronze_mssql_sitelink", workbook: "bronze_mssql_sitelink_master.xlsx",
+              db: "DevT5000", schema: "dbo", tdb: "{env}_SITELINK_BRONZE", tschema: "AWSDEV_DEVT5000_DBO", incol: "dupdated", table: "Units" }
+};
+// new_application_onboarding/templates/TEMPLATE_layer_master.xlsx, embedded so the guide can hand it out offline.
+var TEMPLATE_XLSX = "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";
+var G = { c: {}, steps: [], state: [], i: 0 };
+
+function gfmt(s) {
+  return String(s).split("`").map(function (p, i) {
+    return i % 2 ? "<code>" + esc(p) + "</code>" : fmt(p).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+  }).join("");
+}
+function greeting() { var h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; }
+function bot(html, cls) {
+  var d = document.createElement("div");
+  d.className = "bot" + (cls ? " " + cls : "");
+  d.innerHTML = '<div class="who">Guide</div>' + html;
+  document.getElementById("chat").appendChild(d);
+  d.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  return d;
+}
+function me(text) {
+  var d = document.createElement("div");
+  d.className = "me"; d.textContent = text;
+  document.getElementById("chat").appendChild(d);
+}
+// Buttons under a bubble. Clicking one closes the bubble, echoes the answer, and runs go().
+function choices(card, list) {
+  var box = document.createElement("div"); box.className = "opts";
+  list.forEach(function (o) {
+    var b = document.createElement("button");
+    if (o.primary) b.className = "primary";
+    b.innerHTML = esc(o.label) + (o.small ? "<small>" + esc(o.small) + "</small>" : "");
+    b.onclick = function () { card.classList.add("done"); me(o.say || o.label); o.go(); };
+    box.appendChild(b);
+  });
+  card.appendChild(box);
+}
+// Copies text, with a fallback for browsers that block the clipboard on a local file.
+function copyText(text, button) {
+  var shown = function () { var was = button.textContent; button.textContent = "Copied ✔"; setTimeout(function () { button.textContent = was; }, 1500); };
+  var old = function () {
+    var t = document.createElement("textarea"); t.value = text; t.style.position = "fixed"; t.style.opacity = "0";
+    document.body.appendChild(t); t.select(); try { document.execCommand("copy"); } catch (e) {} document.body.removeChild(t); shown();
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(shown, old); else old();
+}
+
+function gStart() {
+  G = { c: {}, steps: [], state: [], i: 0 };
+  document.getElementById("chat").innerHTML = "";
+  drawPlan();
+  var card = bot("<h3>" + greeting() + " &#128075;</h3><p>I'll walk you through adding a new source to the framework, one step at a time. " +
+                 "Most of it is copy and paste: every grey block and every sheet has a <b>Copy</b> button, already filled in with your names.</p>" +
+                 "<p>More tables take about <b>10 minutes</b>. A new application on a connection we already have takes <b>20 to 30 minutes</b>. " +
+                 "A layer of its own needs a developer, and a database we have <b>no connector</b> for (like MySQL was) needs the most work.</p>" +
+                 "<p>Every plan also gives you a <b>prompt to paste into an AI assistant</b>, filled in with your names, so it can make the code changes for you.</p>" +
+                 "<p><b>Are you adding a new source today?</b></p>");
+  choices(card, [
+    { label: "Yes, let's add one", primary: true, go: gKind },
+    { label: "Not now, just looking", go: function () {
+        var d = bot("<p>No problem. <b>Play a run</b> shows what one run does, and <b>Code tree</b> shows the functions behind it. Come back here whenever you're ready.</p>");
+        choices(d, [{ label: "↻ Start over", go: gStart }]);
+      } }
+  ]);
+}
+
+// The connectors db/factory.py can already build, by the RULES block a layer on that database copies. When a new
+// application's database is one of these, its layer reuses the class: no new file in db/, no import, no package.
+// code: the get_database() branch body, as the existing branch for that class writes it; K is the new layer's creds key.
+var CONNECTORS = {
+  postgres: { label: "PostgreSQL", cls: "Postgres", file: "db/postgres.py", rules: "postgres", creds: "postgres",
+              code: "db = Postgres(dbname=cfg['dbname'], host=cfg['host'], user=cfg['user'], password=cfg['password'], port=5432)" },
+  mssql: { label: "SQL Server", cls: "Mssqlserver", file: "db/mssqlserver.py", rules: "mssql", creds: "mssql",
+           code: "db = Mssqlserver(DRIVER=cfg['driver'], SERVER=cfg['server'], DATABASE=cfg['database'], UID=cfg['uid'], PWD=cfg['pwd'])" },
+  mysql: { label: "MySQL", cls: "Mysql", file: "db/mysql.py", rules: "mysql_crm", creds: "mysql_crm",
+           code: "db = Mysql(host=cfg['host'], port=cfg['port'], database=cfg['database'], user=cfg['user'], password=cfg['password'])" },
+  // A Snowflake source reuses the cached target connection, as the newbook_* layers do [db/factory.py:53]: no creds block of its own.
+  snowflake: { label: "Snowflake (like Newbook)", cls: "Snowflake", file: "db/snowflake.py", rules: "newbook", creds: "snowflake", shared: true },
+  athena: { label: "Athena", cls: "Athena", file: "db/athena.py", rules: "athena", creds: "athena",
+            code: "db = Athena(PROFILE=cfg['profile'], AWS_REGION=cfg['aws_region'], ATHENA_DB=cfg['athena_db'], ATHENA_OUTPUT=cfg['athena_output'])" },
+  redshift: { label: "Redshift", cls: "Redshift", file: "db/redshift.py", rules: "redshift", creds: "redshift",
+              code: "db = Redshift(REDSHIFT_HOST=cfg['redshift_host'], REDSHIFT_PORT=cfg['redshift_port'], REDSHIFT_DATABASE=cfg['redshift_database'],\n" +
+                    "              REDSHIFT_USER=cfg['redshift_user'], REDSHIFT_PASSWORD=cfg['redshift_password'])" }
+};
+
+function gKind() {
+  var card = bot("<h3>What are you adding?</h3><p>The steps depend on how much of it the framework already knows.</p>");
+  choices(card, [
+    { label: "More tables for an application that's already set up", small: "Edge or SiteLink: one row per table, about 10 minutes", go: function () {
+        var d = bot("<h3>Which application?</h3>");
+        choices(d, [
+          { label: "Edge", small: "PostgreSQL", go: function () { gDetails("more", PRESETS.Edge); } },
+          { label: "SiteLink", small: "SQL Server", go: function () { gDetails("more", PRESETS.SiteLink); } }
+        ]);
+      } },
+    { label: "A new application in an existing layer", small: "its tables are in Edge's PostgreSQL database or on SiteLink's SQL Server: no code change, 20 to 30 minutes", go: function () {
+        var d = bot("<h3>Which existing connection reaches its tables?</h3><p>The rows go into that layer's workbook, next to the tables already there.</p>");
+        choices(d, [
+          { label: "Edge's PostgreSQL (bronze_postgres_edge)", go: function () { gDetails("app", PRESETS.Edge); } },
+          { label: "SiteLink's SQL Server (bronze_mssql_sitelink)", go: function () { gDetails("app", PRESETS.SiteLink); } }
+        ]);
+      } },
+    { label: "A new application with a layer of its own", small: "e.g. bronze_newbook_login, bronze_mysql_crm or bronze_mysql_ess: its own workbook and connection, needs a developer", go: gConnector }
+  ]);
+}
+
+// A layer of its own: does db/factory.py already have a connector for its database? This decides the code to write.
+function gConnector() {
+  var card = bot("<h3>Does the framework already have a connector for its database?</h3>" +
+                 "<p>A connector is the class in <code>db/</code> that opens the connection. The framework has one for " +
+                 "<b>PostgreSQL, SQL Server, MySQL, Snowflake, Athena and Redshift</b> (the branches of <code>get_database()</code> in <code>db/factory.py</code>).</p>" +
+                 "<ul><li><b>Yes:</b> Newbook's source is Snowflake, so the <code>bronze_newbook_*</code> layers reuse the cached <code>snowflake</code> connection (no creds block of their own), and ESS reuses the <code>Mysql</code> class with its own <code>mysql_ess</code> creds block. " +
+                 "No new file in <code>db/</code>, no new import, no new package.</li>" +
+                 "<li><b>No:</b> before <code>bronze_mysql_crm</code> there was no MySQL connector, so it needed a new <code>db/mysql.py</code>, its import in " +
+                 "<code>db/factory.py</code>, the <code>pymysql</code> package in <code>requirements.txt</code> and a creds block.</li></ul>");
+  choices(card, [
+    { label: "Yes, reuse a connector we have", small: "only the layer's own entries change", go: function () {
+        var d = bot("<h3>Which connector does it reuse?</h3>");
+        choices(d, Object.keys(CONNECTORS).map(function (k) {
+          return { label: CONNECTORS[k].label, small: CONNECTORS[k].file, go: function () { gDetails("engine", null, CONNECTORS[k]); } };
+        }));
+      } },
+    { label: "No, it's a completely new database engine", small: "a new connector in db/, its import and its driver package as well", go: function () { gDetails("engine", null, null); } }
+  ]);
+}
+
+// Asks for the real names that fill in every template. An empty optional field keeps a <...> marker to fill in later.
+// reuse: the CONNECTORS entry a new layer reuses, or null for a new engine (kind "engine" only).
+function gDetails(kind, preset, reuse) {
+  var F = [];
+  if (kind !== "more") F.push({ k: "app", label: "Application name", ph: "Marketplace", help: "The name people use for it. It also names the Snowflake database below." });
+  if (kind === "engine") {
+    F.push({ k: "engine", label: "Layer key (lower case)", ph: reuse ? "newbook" : "mysql_ess",
+             help: "The layer becomes bronze_<key>, and the same key names its workbook, rules block and creds block. Letters, digits and _ only." });
+    F.push({ k: "label", label: reuse ? "Layer name, as people write it" : "Engine name, as people write it", ph: reuse ? "Newbook" : "MySQL",
+             help: "Shown in messages, and the start of the mapping sheet's name." });
+  }
+  if (kind !== "more") {
+    F.push({ k: "db", label: "Source database: the real name on the server, not the engine", ph: reuse && reuse.shared ? "{env}_<APPLICATION>_BRONZE" : "e.g. payments", dflt: "<source database>",
+             help: reuse && reuse.shared ? "A Snowflake source database keeps {env}, like Newbook's {env}_NEWBOOK_AU_BRONZE." : "Not sure? Leave it empty: step 1 has a query that shows it." });
+    F.push({ k: "schema", label: "Source schema", ph: preset && preset.engine === "mssql" ? "e.g. dbo" : "e.g. public", dflt: "<source schema>",
+             help: "The schema the tables live in on the source." });
+    F.push({ k: "tdb", label: "Snowflake database (keep {env})", ph: "{env}_<APPLICATION>_BRONZE",
+             help: "Leave it empty to use {env}_<APPLICATION>_BRONZE. {env} becomes DEV, STG or PRD at run time." });
+    F.push({ k: "tschema", label: "Snowflake schema", ph: "e.g. PAYMENTS_PUBLIC", dflt: "<Snowflake schema>",
+             help: "Not sure? Leave it empty: step 1 has a query that shows it." });
+  }
+  F.push({ k: "table", label: "One small table to try first", ph: preset && kind === "more" ? preset.table : "accounts",
+           help: "Pick a small one: the first runs read it in full." });
+  var card = bot("<h3>A few names, so every template shows your real values</h3><div class=\"inputs\">" +
+    F.map(function (f) {
+      return '<label>' + esc(f.label) + '<input data-k="' + f.k + '" placeholder="' + esc(f.ph) + '"><span class="help">' + esc(f.help) + "</span></label>";
+    }).join("") + '<div class="err"></div></div>');
+  choices(card, [{ label: "Continue", primary: true, say: "", go: function () {} }]);
+  var btn = card.querySelector(".opts button");
+  btn.onclick = function () {
+    var v = {}, err = "";
+    F.forEach(function (f) {
+      var typed = card.querySelector('input[data-k="' + f.k + '"]').value.trim();
+      v[f.k] = typed || (f.dflt !== undefined ? f.dflt : (f.k === "tdb" ? "" : f.ph));
+    });
+    if (v.engine && !/^[a-z][a-z0-9_]*$/.test(v.engine)) err = "The layer key is lower-case letters, digits and _ only, e.g. mysql.";
+    // The keys db_rules.RULES and get_database() already use: a new layer needs its own.
+    if (["postgres", "mssql", "mysql_crm", "mysql_ess", "athena", "redshift", "snowflake", "newbook", "newbook_common", "newbook_corporation", "newbook_instances", "newbook_login"].indexOf(v.engine) >= 0)
+      err = "'" + v.engine + "' is already taken by an existing layer or connector. Give the new layer its own key, e.g. the application's name.";
+    if (v.app && !/^[A-Za-z][A-Za-z0-9 _-]*$/.test(v.app)) err = "The application name starts with a letter, e.g. Marketplace.";
+    if (v.tdb && v.tdb.indexOf("{env}") < 0) err = "The Snowflake database must keep {env}, e.g. {env}_PAYMENTS_BRONZE.";
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.table)) err = "The table name is letters, digits and _ only.";
+    if (err) { card.querySelector(".err").textContent = err; return; }
+    card.classList.add("done");
+    var c = Object.assign({}, preset || {}, { kind: kind, table: v.table });
+    if (kind !== "more") {
+      var APP = v.app.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+      c.app = v.app; c.db = v.db; c.schema = v.schema; c.tschema = v.tschema;
+      c.tdb = v.tdb || "{env}_" + APP + "_BRONZE";
+      c.existing = preset ? preset.app : ""; c.presetTschema = preset ? preset.tschema : "";
+    }
+    if (kind === "engine") {
+      c.engine = v.engine; c.label = v.label; c.layer = "bronze_" + v.engine;
+      c.workbook = "bronze_" + v.engine + "_master.xlsx"; c.incol = "updated_at"; c.reuse = reuse || null;
+    }
+    me(F.map(function (f) { return f.label.split(":")[0].split(" (")[0] + ": " + (f.k === "tdb" ? c.tdb : v[f.k]); }).join(" · "));
+    G.c = c;
+    gIncremental();
+  };
+}
+
+function gIncremental() {
+  var card = bot("<h3>Will these tables also run with <code>--run_type incremental</code>?</h3><p>Historical compares the whole table (or its filter). " +
+                 "Incremental compares only what Fivetran loaded since the last run, and needs a few more pieces: a control table row, the Fivetran connection and the freshness check.</p>" +
+                 "<p>Not sure? Choose <b>Historical only</b>. You can add incremental later.</p>");
+  choices(card, [
+    { label: "Yes, historical and incremental", go: function () { G.c.incr = true; gPlan(); } },
+    { label: "Historical only for now", primary: true, go: function () { G.c.incr = false; gPlan(); } }
+  ]);
+}
+
+function gPlan() {
+  G.steps = plan(G.c); G.state = []; G.i = 0;
+  var mins = G.steps.reduce(function (a, s) { return a + (s.min || 0); }, 0);
+  drawPlan();
+  bot("<p>Here's the plan for <b>" + esc(G.c.app) + "</b>: <b>" + G.steps.length + " steps</b>, about <b>" + mins + " minutes</b>, listed on the right. " +
+      "Each step names the file to open, gives you the text to paste, and says how you know it's done. Steps marked <i>optional</i> can be skipped.</p>");
+  aiCard("<p><b>Rather have an AI assistant do the edits?</b> Paste this prompt into it, in this repository. It holds your names, the route and every file of this plan. " +
+         "The workbook rows and the type mapping still come from you: fill the gaps it lists before it starts.</p>");
+  gStep(0);
+}
+
+// A bubble with the AI prompt and its Copy button.
+function aiCard(intro) {
+  var text = aiPrompt(G.c, G.steps);
+  var d = bot(intro + '<div class="blk"><div class="blkhead"><span>Prompt for an AI assistant</span><button class="copy">Copy</button></div><pre>' + esc(text) + "</pre></div>");
+  var b = d.querySelector("button.copy"); b.onclick = function () { copyText(text, b); };
+  return d;
+}
+
+// The master prompt for one onboarding: the facts, the route, the files of the plan in order, the house rules and the checks.
+// The template with placeholders is new_application_onboarding/templates/AI_ONBOARDING_PROMPT.md.
+function aiPrompt(c, steps) {
+  var route = c.kind === "more" ? "A. More tables for " + c.app + ", which is already set up (layer " + c.layer + ")."
+            : c.kind === "app" ? "B. A new application in the existing layer " + c.layer + " (the " + c.existing + " connection reaches its tables). No code change."
+            : c.reuse ? "C. A new layer " + c.layer + " that REUSES the existing " + c.reuse.cls + " connector (" + c.reuse.file + "). Do not add a new file in db/, an import or a package."
+            : "D. A new layer " + c.layer + " on a database engine with NO connector yet: write the connector (db/" + c.engine + ".py), import it in db/factory.py and add its driver to requirements.txt.";
+  var files = [];
+  steps.forEach(function (s) { (s.files || []).forEach(function (f) {
+    f = f.replace(/:\d+$/, "");
+    if (f.indexOf("templates/") < 0 && files.indexOf(f) < 0) files.push(f);   // the template is copied, not changed
+  }); });
+  return [
+    "You are onboarding a source into the Storable data validation framework (this repository). Read the files before you change them.",
+    "",
+    "ROUTE: " + route,
+    "",
+    "FACTS",
+    "  Application ........: " + c.app,
+    "  Engine / layer name : " + (c.label || "") + " / --layer_type " + c.layer,
+    "  Master workbook ....: yaml_generation/master_files/" + c.workbook,
+    "  Source database ....: " + c.db + "   (the real database name, never the engine name)",
+    "  Source schema ......: " + c.schema,
+    "  Snowflake database .: " + c.tdb + "   (keep {env}; it becomes DEV, STG or PRD at run time)",
+    "  Snowflake schema ...: " + c.tschema,
+    "  First table to try .: " + c.table,
+    "  Incremental runs ...: " + (c.incr ? "yes, as well as historical" : "no, historical only"),
+    "Any value still written <...> is unknown: ask me for it before you use it.",
+    "",
+    "THE STEPS (in this order; the explorer's 'Add a new source' tab has the details of each)",
+    steps.map(function (s, i) { return "  " + (i + 1) + ". " + s.t.replace(/`/g, "") + (s.optional ? " (optional)" : ""); }).join("\n"),
+    "",
+    "FILES THIS PLAN TOUCHES (copy the workbook from new_application_onboarding/templates/TEMPLATE_layer_master.xlsx)",
+    files.map(function (f) { return "  - " + f; }).join("\n"),
+    "",
+    "RULES",
+    "  - The master workbook is the only source of truth for locations and filters. Keep its two sheets and their headers exactly:",
+    "    Sheet1: Target Table Name | Source Table Name | Historical Source Filter | Historical Target Filter | Incremental Source Filter |",
+    "            Incremental Target Filter | source_application | source_database | source_schema | target_application | target_database |",
+    "            target_schema | count_validation_last_run_date | data_validation_last_run_date | layer | source_incremental_column |",
+    "            target_incremental_column | source_key_columns | target_key_columns | source_exclude_columns | target_exclude_columns |",
+    "            case_insensitive_columns | active",
+    "    '" + ((c.engine === "postgres") ? "Postgres" : (c.engine === "mssql") ? "MSSQL" : c.label) + " schema mapping': source_data_type | target_data_type | precision_check | notes",
+    "    No extra sheets or columns. target_application names the target engine (normally Snowflake). A Snowflake target_database must contain {env}",
+    "    (so must a Snowflake source_database). source_/target_incremental_column are the window columns: either blank FAILS that table's incremental run.",
+    "    Keys, exclusions (the _fivetran_* columns in target_exclude_columns on a Snowflake target) and case_insensitive_columns live in the row too; active = yes puts it in --tables all.",
+    "  - When you add to a list or dict (LAYERS, SCHEMA_SHEETS, SOURCE_TYPES, RULES), keep every existing entry.",
+    "  - A Snowflake source gets its own key (a copy of the 'newbook' RULES block), never 'snowflake': that key is the target's.",
+    "  - Use the same key everywhere: '" + c.engine + "' in RULES, SOURCE_TYPES, LAYERS, SCHEMA_SHEETS,",
+    "    get_database() and the creds block; the layer is '" + c.layer + "'.",
+    "  - Every edit to a shared file outside yaml_generation/ gets a comment starting '# CHANGE: YAML generation.' that says what and why.",
+    "  - Make only the changes this plan needs: no new flags, helpers or refactors. Do not change other layers.",
+    "  - Never put passwords in the repository: creds/<env>.yaml stays local; only creds/example.yaml lists the field names.",
+    "  - Do not run a huge table, or all tables, without a filter.",
+    "",
+    "CHECKS WHEN YOU ARE DONE",
+    "  python -m pytest yaml_generation/tests -q",
+    "  python yaml_generation/filter_files.py",
+    "  python main.py --layer_type " + c.layer + " --tables " + c.table + " --run_type historical --environment dev --schema_validation yes --count_validation no --data_validation no",
+    "Report the files you changed, what you could not do, and the output of each check."
+  ].join("\n");
+}
+
+function drawPlan() {
+  var ol = document.getElementById("planlist");
+  if (!G.steps.length) { ol.innerHTML = '<li class="empty">The steps appear here once you choose what you\'re adding.</li>'; }
+  else ol.innerHTML = G.steps.map(function (s, i) {
+    var cls = G.state[i] || (i === G.i ? "now" : "");
+    return '<li class="' + cls + '">' + esc(s.t) + (s.min ? " <small>~" + s.min + " min</small>" : "") + "</li>";
+  }).join("");
+  var done = G.state.filter(Boolean).length;
+  document.getElementById("bar").style.width = (G.steps.length ? 100 * done / G.steps.length : 0) + "%";
+}
+
+function gStep(i) {
+  G.i = i; drawPlan();
+  if (i >= G.steps.length) return gFinish();
+  var s = G.steps[i], copies = [];
+  var copyBtn = function (text, label) { copies.push(text); return '<button class="copy" data-copy="' + (copies.length - 1) + '">' + esc(label) + "</button>"; };
+  var tsv = function (rows) { return rows.map(function (r) { return r.map(function (x) { return x == null ? "" : String(x); }).join("\t"); }).join("\n"); };
+  var html = '<div class="who">Step ' + (i + 1) + " of " + G.steps.length + "</div><h3>" + gfmt(s.t) +
+             (s.min ? ' <span class="mins">about ' + s.min + " min</span>" : "") + (s.optional ? ' <span class="mins">optional</span>' : "") + "</h3>";
+  if (s.files) html += '<div class="touch">' + s.files.map(function (f) { return locTag(esc(f)); }).join("") + "</div>";
+  if (s.body) html += "<ul>" + s.body.map(function (b) { return "<li>" + gfmt(b) + "</li>"; }).join("") + "</ul>";
+  if (s.download) html += '<p><a class="dl" download="TEMPLATE_layer_master.xlsx" href="data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,' +
+                          TEMPLATE_XLSX + '">&#11015; Download the workbook template</a></p>';
+  (s.blocks || []).concat(s.code ? [{ label: "Paste this", text: s.code }] : []).forEach(function (b) {
+    html += '<div class="blk"><div class="blkhead"><span>' + gfmt(b.label) + "</span>" + copyBtn(b.text, "Copy") + "</div><pre>" + esc(b.text) + "</pre></div>";
+  });
+  if (s.sheet) {
+    var sh = s.sheet, rows = sh.rows || [sh.row];
+    html += (sh.name ? '<div class="sheetname">Sheet <b>' + esc(sh.name) + "</b></div>" : "") +
+            '<div class="sheet"><table><tr>' + sh.head.map(function (h) { return "<th>" + esc(h) + "</th>"; }).join("") + "</tr>" +
+            rows.map(function (r) { return "<tr>" + r.map(function (x) { return "<td>" + esc(x == null ? "" : x) + "</td>"; }).join("") + "</tr>"; }).join("") +
+            "</table></div><div class=\"copyrow\">" +
+            copyBtn(tsv(rows), "Copy the rows (paste into the first empty row, column A)") +
+            copyBtn(tsv([sh.head].concat(rows)), "Copy headers + rows (paste into cell A1 of an empty sheet)") + "</div>";
+  }
+  (s.warn || []).forEach(function (w) { html += '<div class="limit">' + gfmt(w) + "</div>"; });
+  if (s.check) html += '<div class="check"><b>Done when:</b> ' + gfmt(s.check) + "</div>";
+  var card = bot(html);
+  card.querySelector(".who").remove();   // the step label replaces "Guide"
+  card.querySelectorAll("button.copy").forEach(function (b) { b.onclick = function () { copyText(copies[+b.dataset.copy], b); }; });
+  var next = function (state) { return function () { G.state[i] = state; gStep(i + 1); }; };
+  var list = s.ask ? s.ask.map(function (a) {
+      return { label: a.label, primary: !a.stop, go: a.stop ? function () { gStop(a.stop); } : next("ok") };
+    }) : [{ label: "✔ I'm done, next step", primary: true, say: "Done with step " + (i + 1) + ".", go: next("ok") }];
+  if (s.optional) list.push({ label: "Not needed for my tables", say: "Skipping step " + (i + 1) + ".", go: next("skip") });
+  if (i > 0) list.push({ label: "◀ Back a step", say: "Take me back to step " + i + ".",
+                          go: function () { G.state[i - 1] = undefined; gStep(i - 1); } });
+  choices(card, list);
+}
+
+function gStop(lines) {
+  var d = bot("<h3>&#9940; Stop here for now</h3>" + lines.map(function (l) { return "<p>" + gfmt(l) + "</p>"; }).join(""), "stop");
+  choices(d, [{ label: "◀ Back to that step", go: function () { gStep(G.i); } }, { label: "↻ Start over", go: gStart }]);
+}
+
+function gFinish() {
+  var c = G.c, files = [];
+  G.steps.forEach(function (s, i) { if (G.state[i] === "ok") (s.files || []).forEach(function (f) { if (files.indexOf(f) < 0) files.push(f); }); });
+  var d = bot("<h3>&#127881; All done. " + esc(c.app) + " is ready to validate.</h3><p>You went through " + files.length +
+    " file(s):</p><div class=\"touch\">" + files.map(function (f) { return locTag(esc(f)); }).join("") + "</div>" +
+    "<p>From now on, adding a table to " + esc(c.app) + " is one row in <code>" + esc(c.workbook) + "</code> (plus a mapping row for any new type).</p>", "win");
+  choices(d, [
+    { label: "Copy the checklist", say: "Copy the checklist.", go: function () {
+        var text = "Add a new source: " + c.app + " (" + c.layer + ")\n" + G.steps.map(function (s, i) {
+          return (i + 1) + ". " + s.t + (G.state[i] === "skip" ? " (not needed)" : "") + (s.files ? "\n   " + s.files.join(", ") : "");
+        }).join("\n");
+        var shown = bot("<p>Here's the checklist. It's on your clipboard too, if the browser allowed it.</p><pre>" + esc(text) + "</pre>");
+        if (navigator.clipboard) navigator.clipboard.writeText(text).catch(function () {});
+        choices(shown, [{ label: "↻ Start over", go: gStart }]);
+      } },
+    { label: "Show the AI prompt again", go: function () {
+        choices(aiCard("<p>The same prompt as at the start, for the next person or a second try.</p>"), [{ label: "↻ Start over", go: gStart }]);
+      } },
+    { label: "↻ Start over", go: gStart }
+  ]);
+}
+
+// The connection steps of a layer of its own. c.reuse set: the layer reuses an existing class (one step, no new file,
+// import or package). c.reuse null: a new engine, so the class, its import and its driver are written (three steps).
+function connectorSteps(c) {
+  var K = c.engine, creds = ["creds/dev.yaml", "creds/stg.yaml", "creds/prod.yaml", "creds/local.yaml"];
+  var credsCheck = "A one-line script that calls `get_database(\"" + K + "\", <framework folder>, \"dev\").execute_query(\"SELECT 1\")` returns a DataFrame.";
+  if (c.reuse) {
+    return [{
+      t: "Point the layer at the existing " + c.reuse.cls + " connector (developer)", min: 5,
+      files: ["db/factory.py:15"].concat(c.reuse.shared ? [] : creds),
+      body: ["**Nothing new in `db/`**: `" + c.reuse.cls + "` (`" + c.reuse.file + "`) is already imported at the top of `db/factory.py`, and its package is already in `requirements.txt`. Don't add either again.",
+             c.reuse.shared
+               ? "In `get_database()`, add an `elif` branch for `\"" + K + "\"` before the final `else` that returns the cached `snowflake` connection, the way the `newbook_*` layers do [db/factory.py:53]. Same account as the target: **no creds block** of its own and one SSO login. " +
+                 "The key must be the layer key: the generator calls `get_database(\"" + K + "\")`."
+               : "In `get_database()`, add an `elif` branch for `\"" + K + "\"` before the final `else`. It builds the same `" + c.reuse.cls + "` class from the layer's **own** creds block, the way the `mysql_crm` / `mysql_ess` branch builds `Mysql` from `file[db_type]` [db/factory.py:79]. " +
+                 "The key must be the layer key: the generator calls `get_database(\"" + K + "\")`.",
+             c.reuse.shared
+               ? "**No creds edit**: the run uses the `snowflake:` block it already has. Its role (`FR_PLATFORM_READER`) must be able to read " + c.app + "'s source database."
+               : "In every `creds/<env>.yaml`, copy the `" + c.reuse.creds + ":` block, rename it `" + K + ":` and point it at " + c.app + "'s database. Add the block's field names (no values) to `creds/example.yaml`.",
+             "Mark the edit in `factory.py` with a `# CHANGE: YAML generation.` comment, like the `mysql` branch."],
+      blocks: [{ label: "db/factory.py, in get_database(): add before the final else", text: c.reuse.shared
+                   ? "    # CHANGE: YAML generation. " + c.app + " (--layer_type " + c.layer + ") is a Snowflake source: the cached snowflake connection, no creds block.\n" +
+                     "    elif db_type == \"" + K + "\":\n        return get_database(\"snowflake\", BASE_DIR, env)"
+                   : "    # CHANGE: YAML generation. " + c.app + " (--layer_type " + c.layer + ") reuses the " + c.reuse.cls + " connector with its own creds block.\n" +
+                     "    elif db_type == \"" + K + "\":\n        cfg = file['" + K + "']\n        " + c.reuse.code.replace(/\n/g, "\n        ") }],
+      check: credsCheck
+    }];
+  }
+  var CLS = c.label.replace(/[^A-Za-z0-9]/g, ""); CLS = CLS.charAt(0).toUpperCase() + CLS.slice(1);
+  return [{
+    t: "Write the " + c.label + " connector: a new db/" + K + ".py (developer)", min: 15,
+    files: ["db/" + K + ".py", "db/base.py:4", "db/mysql.py"],
+    body: ["The framework has **no connector** for " + c.label + ", so the layer needs a new class. Copy `db/mysql.py` (the newest one) to `db/" + K + ".py` and change it to " + c.label + "'s driver.",
+           "The class is based on `Database` [db/base.py:4] and has `connect()`, `execute_query(query)` returning a pandas DataFrame, and `close()`. Keep one connection and reuse it.",
+           "The first line of the new file says what it is: `# CHANGE: YAML generation. New file: the " + c.label + " connector for --layer_type " + c.layer + "`."],
+    code: "# CHANGE: YAML generation. New file: the " + c.label + " connector for --layer_type " + c.layer + " (the creds block '" + K + "').\n" +
+          "from db.base import Database\nimport pandas as pd\nimport <driver package>          # e.g. pymysql for MySQL\n\n\n" +
+          "class " + CLS + "(Database):\n    def __init__(self, host, port, database, user, password):\n" +
+          "        self.host, self.port, self.database = host, int(port), database\n        self.user, self.password = user, password\n        self._conn = None\n\n" +
+          "    def connect(self):\n        if self._conn is None:\n            self._conn = <driver package>.connect(host=self.host, port=self.port, database=self.database,\n" +
+          "                                                  user=self.user, password=self.password)\n        return self._conn\n\n" +
+          "    def execute_query(self, query):\n        cur = self.connect().cursor()\n        try:\n            cur.execute(query)\n" +
+          "            return pd.DataFrame(cur.fetchall(), columns=[d[0] for d in cur.description])\n        finally:\n            cur.close()\n\n" +
+          "    def close(self):\n        if self._conn is not None:\n            self._conn.close()\n        self._conn = None",
+    check: "`python -c \"from db." + K + " import " + CLS + "\"` runs without an error."
+  }, {
+    t: "Import the connector and add its branch in db/factory.py (developer)", min: 5,
+    files: ["db/factory.py:8", "db/factory.py:15"],
+    body: ["Two edits in `db/factory.py`, both marked with a `# CHANGE: YAML generation.` comment:",
+           "**1. The import**, under the other `from db... import ...` lines at the top [db/factory.py:8]. Without it the branch below fails with **NameError**.",
+           "**2. The branch** in `get_database()`, before the final `else`. The key must be the layer key: the generator calls `get_database(\"" + K + "\")`."],
+    blocks: [{ label: "1. db/factory.py, top of the file: add under the other imports", text:
+                 "from db." + K + " import " + CLS + "  # CHANGE: YAML generation. " + c.label + " connector for --layer_type " + c.layer },
+             { label: "2. db/factory.py, in get_database(): add before the final else", text:
+                 "    # CHANGE: YAML generation. The '" + K + "' creds block: host, port, database, user, password (creds/example.yaml lists them).\n" +
+                 "    elif db_type == \"" + K + "\":\n        cfg = file['" + K + "']\n" +
+                 "        db = " + CLS + "(host=cfg['host'], port=cfg['port'], database=cfg['database'], user=cfg['user'], password=cfg['password'])" }],
+    check: "`python -c \"import db.factory\"` runs without an error."
+  }, {
+    t: "The driver package and the credentials (developer)", min: 5,
+    files: ["requirements.txt", "creds/example.yaml"].concat(creds),
+    body: ["Add the driver to `requirements.txt` with a `# CHANGE: YAML generation.` comment line above it, then install it: `pip install -r requirements.txt`.",
+           "Add a `" + K + ":` block to `creds/example.yaml` with the field names only, and to every `creds/<env>.yaml` with the real values. Never commit a password."],
+    blocks: [{ label: "requirements.txt: add at the end", text: "# CHANGE: YAML generation. " + c.label + " connector for " + c.layer + " (db/" + K + ".py).\n<driver package>" },
+             { label: "creds/<env>.yaml: add", text: K + ":\n  host: <host>\n  port: <port>\n  database: <database>\n  user: <user>\n  password: <password>" }],
+    check: credsCheck
+  }];
+}
+
+// The steps for one source. c holds the names: app, engine, label, layer, workbook, db, schema, tdb, tschema, incol, table.
+function plan(c) {
+  var S = [], pg = c.engine === "postgres", ms = c.engine === "mssql", newEngine = c.kind === "engine";
+  var DEV = function (s) { return String(s).replace("{env}", "DEV"); };
+  var TABLE = c.table.toUpperCase(), TSCHEMA = String(c.tschema).toUpperCase();
+  var mapSheet = (pg ? "Postgres" : ms ? "MSSQL" : c.label) + " schema mapping";
+
+  // ---- step texts shared by the routes ----
+  var whereSql = pg ? "-- Run on the PostgreSQL source\nSELECT current_database() AS source_database, table_schema AS source_schema, table_name\n" +
+                      "FROM information_schema.tables\nWHERE table_name ILIKE '" + c.table + "';"
+               : ms ? "-- Run on the SQL Server source\nSELECT DB_NAME() AS source_database, TABLE_SCHEMA AS source_schema, TABLE_NAME\n" +
+                      "FROM INFORMATION_SCHEMA.TABLES\nWHERE TABLE_NAME = '" + c.table + "';"
+               : "-- Run on the " + c.label + " source (most engines have information_schema)\nSELECT table_catalog, table_schema, table_name\n" +
+                 "FROM information_schema.tables\nWHERE LOWER(table_name) = LOWER('" + c.table + "');";
+  var snowWhereSql = "-- Run in Snowflake (role FR_PLATFORM_READER)\nSELECT table_catalog, table_schema, table_name\nFROM " + DEV(c.tdb) +
+                     ".information_schema.tables\nWHERE table_name = '" + TABLE + "';";
+  var facts = "APPLICATION ..........: " + c.app + "\nENGINE ...............: " + c.label + "\nLAYER (--layer_type) .: " + c.layer +
+              "\nWORKBOOK .............: yaml_generation/master_files/" + c.workbook + "\nSOURCE DATABASE ......: " + c.db +
+              "\nSOURCE SCHEMA ........: " + c.schema + "\nSNOWFLAKE DATABASE ...: " + c.tdb + "\nSNOWFLAKE SCHEMA .....: " + c.tschema +
+              "\nFIRST TABLE ..........: " + c.table;
+  var factsStep = {
+    t: "Collect the facts (keep them open while you work)", min: c.kind === "more" ? 1 : 5,
+    body: ["Every later step uses these values. Anything still showing `<...>` needs a real value: the two queries below find them.",
+           "**Source database** is the database's real name on the server (like `fms`), never the engine (`PostgreSQL`).",
+           "**Snowflake database** keeps `{env}`. The run swaps it for DEV, STG or PRD."],
+    blocks: [{ label: "Your facts (paste into a note and fill any gaps)", text: facts },
+             { label: "Don't know the source database or schema? Run this on the source:", text: whereSql },
+             { label: "Don't know the Snowflake database or schema? Run this in Snowflake:", text: snowWhereSql }],
+    check: "Every line of the facts has a real value."
+  };
+
+  var FIV = "_fivetran_synced, _fivetran_deleted, _fivetran_id, _fivetran_index, _fivetran_active, _fivetran_start, _fivetran_end";
+  var snowSource = !!(c.reuse && c.reuse.shared);
+  var row = {
+    t: "Add one row per table to the master workbook", min: 5,
+    files: ["yaml_generation/master_files/" + c.workbook],
+    body: ["Open the workbook. The rows go on **Sheet1**, which has these twenty-three headers. They are matched by name, not position: where a workbook orders them differently (Edge does), paste each cell under its header. Every master workbook has the same two sheets (Sheet1 and the type mapping) and no others: don't add columns or sheets. Headers, sheet names and table names ignore case.",
+           "Copy the row below and paste it under the last row. For more tables, paste it again and change only **Target Table Name**.",
+           "**source_database** is the real database name (`" + c.db + "`), not the engine. An engine name stops the run [yaml_generation/filter_files.py:461].",
+           "**target_application** names the target engine, normally `Snowflake` (see the Source and target tab). For a Snowflake target, **target_database** keeps `{env}`; a row without it is refused [yaml_generation/filter_files.py:468].",
+           "**source_incremental_column** / **target_incremental_column** are the columns an incremental run windows on (`updated_at`, `dupdated` ...). Either blank and that table's incremental data and count FAIL [yaml_generation/generate_yaml.py:244]; historical runs don't read them.",
+           "**target_exclude_columns** holds the seven `_fivetran_*` columns on a Snowflake target (already in the row below)" + (snowSource ? "; a Snowflake source has them in **source_exclude_columns** too" : "") + ". Add any other column to leave out on that side. The key cells are optional: fill **source_key_columns** only for a table with no primary key.",
+           "**active** `yes` puts the table in `--tables all`; anything else leaves it out (a named table still runs).",
+           "The four **filter** cells (source and target, historical and incremental) are optional: empty compares the whole table. A big table should have one so it isn't loaded into memory in full: the table and alias, any joins, then a `where` line. Or write `compare full`."],
+    sheet: { head: ["Target Table Name", "Source Table Name", "Historical Source Filter", "Historical Target Filter", "Incremental Source Filter",
+                    "Incremental Target Filter", "source_application", "source_database", "source_schema", "target_application", "target_database",
+                    "target_schema", "count_validation_last_run_date", "data_validation_last_run_date", "layer", "source_incremental_column",
+                    "target_incremental_column", "source_key_columns", "target_key_columns", "source_exclude_columns", "target_exclude_columns",
+                    "case_insensitive_columns", "active"],
+             rows: [[c.table, c.table, "", "", "", "", c.app, c.db, c.schema, "Snowflake", c.tdb, c.tschema, "", "", c.layer,
+                     c.incol || "updated_at", c.incol || "updated_at", "", "", snowSource ? FIV : ms ? "uts" : "", FIV, "", "yes"]] },
+    check: "Every location cell is filled and `active` is yes. A blank location cell stops the run and names the file and row [yaml_generation/filter_files.py:459]."
+  };
+  if (c.kind === "app") row.body.unshift("Each layer has **one** workbook, so the " + c.app + " rows go in `" + c.workbook + "`, under " + c.existing +
+    "'s. The generator groups rows by location and generates each group on its own [yaml_generation/generate_yaml.py:420].");
+
+  var typesSql = ms ? "-- Run on the source: the types your tables use\nSELECT DISTINCT DATA_TYPE\nFROM [" + c.db + "].INFORMATION_SCHEMA.COLUMNS\n" +
+                      "WHERE TABLE_SCHEMA = '" + c.schema + "' AND TABLE_NAME IN ('" + c.table + "')\nORDER BY 1;"
+                    : "-- Run on the source: the types your tables use\nSELECT DISTINCT data_type\nFROM information_schema.columns\n" +
+                      "WHERE table_schema = '" + c.schema + "' AND table_name IN ('" + c.table + "')\nORDER BY 1;";
+  var snowTypesSql = "-- Run in Snowflake: the type each column landed as\nSELECT column_name, data_type\nFROM " + DEV(c.tdb) +
+                     ".information_schema.columns\nWHERE table_schema = '" + TSCHEMA + "' AND table_name = '" + TABLE + "'\nORDER BY ordinal_position;";
+  var mapRows = pg ? [["integer", "number", "numeric", ""], ["bigint", "number", "", ""], ["numeric", "number", "", ""],
+                      ["character varying", "text", "character", ""], ["text", "text", "", ""], ["boolean", "boolean", "", ""], ["date", "date", "", ""],
+                      ["timestamp without time zone", "timestamp_ntz", "datetime", ""], ["timestamp with time zone", "timestamp_tz", "", ""], ["jsonb", "variant", "", ""]]
+              : ms ? [["int", "number", "numeric", ""], ["bigint", "number", "numeric", ""], ["decimal", "number", "numeric", ""], ["money", "number", "numeric", ""],
+                      ["nvarchar", "text", "character", ""], ["bit", "boolean", "", ""], ["datetime", "timestamp_ntz", "datetime", ""], ["float", "float", "", ""]]
+              : [["NUMBER", "number", "numeric", "example: replace with your types"], ["TEXT", "text", "character", "example"], ["BOOLEAN", "boolean", "", "example"],
+                 ["DATE", "date", "", "example"], ["TIMESTAMP_NTZ", "timestamp_ntz", "datetime", "example"], ["TIMESTAMP_TZ", "timestamp_tz", "", "example"]];
+  var mapping = {
+    t: "Type mapping, for --schema_validation yes", min: 5, optional: true,
+    files: ["yaml_generation/master_files/" + c.workbook],
+    body: ["The schema check compares each column's type on both sides. The **" + mapSheet + "** sheet says which Snowflake type each source type should land as.",
+           "**Every type your tables use needs a row.** A missing type fails only that table's schema check; the log names the columns, for example `ID (NUMBER)`, and says to add a row. Other tables go on.",
+           "**An empty sheet stops the whole run** before anything is written, with one line: `Fix this and run again: ... sheet '" + mapSheet + "' has no type mapping row`. Fill the sheet and run again.",
+           (newEngine ? "Paste the rows below into the sheet, then replace them with the types query 1 returns."
+                      : "The sheet already has the common types shown below. Run query 1, and add a row only for a type that isn't there yet."),
+           "**Case doesn't matter, on either side**: `USER-DEFINED`, `user-defined` and `User-Defined` are the same type.",
+           "**target_data_type** is the Snowflake type: `number`, `text`, `boolean`, `float`, `date`, `timestamp_ntz`, `timestamp_tz` or `variant`. Query 2 shows what Snowflake actually made of each column.",
+           "**precision_check** is empty or one of `numeric`, `datetime`, `character`. It turns on the matching length or precision comparison for that type.",
+           "Both type cells must be filled; a row with only one fails the run and names the row."],
+    blocks: [{ label: "1. List the types your tables use (run on the source; add more table names inside IN (...))", text: typesSql },
+             { label: "2. See the Snowflake type of each column (run in Snowflake)", text: snowTypesSql }],
+    sheet: { name: mapSheet, head: ["source_data_type", "target_data_type", "precision_check", "notes"], rows: mapRows },
+    check: "Each type from query 1 has a row in **" + mapSheet + "**."
+  };
+
+  var snowflake = {
+    t: "Check that Snowflake can see the table", min: 2,
+    files: ["creds/dev.yaml"],
+    body: ["The run reads Snowflake with the role `FR_PLATFORM_READER`. It needs read access to `" + DEV(c.tdb) + "`.",
+           "Run this once in Snowflake for the table you're trying first."],
+    code: "SELECT COUNT(*) FROM " + DEV(c.tdb) + "." + TSCHEMA + "." + TABLE + " WHERE _FIVETRAN_ACTIVE = TRUE;",
+    check: "It returns a number, not **does not exist or not authorized**. If it fails, ask for read access on that database for `FR_PLATFORM_READER`."
+  };
+
+  var controlLine = c.table + " | ... | 2026-11-01 00:00:00.000 +0000 | 2026-11-01 00:00:00.000 +0000 | " + c.layer + " | " + (c.incol || "updated_at") + " | " + (c.incol || "updated_at");
+  var control = {
+    t: "Incremental: fill the last-run dates in the workbook", min: 2,
+    files: ["yaml_generation/master_files/" + (c.workbook || "<layer>_master.xlsx")],
+    body: ["The master workbook is also the control table: it remembers when each table was last checked. The incremental run compares only what Fivetran loaded after that. (`control_table.csv` is no longer read.)",
+           "In the table's row on **Sheet1**, fill `count_validation_last_run_date` and `data_validation_last_run_date`, set `layer` to `" + c.layer + "` exactly, and check `source_incremental_column` and `target_incremental_column`.",
+           "The validators read the rest from the same row: `check_freshness()` and `get_dates()` take the databases, schemas and the incremental columns from it [utils/utility.py:625] [utils/utility.py:665], so no code edit is needed.",
+           "The two dates are where the first window starts. Use a recent date, or the date of the last historical run.",
+           "Without the dates, the incremental run stops with **No … found … seed a value first**. The validators find this workbook by themselves, from the layer name (`<layer>_master.xlsx`) [utils/utility.py:42]: no validator edit."],
+    blocks: [{ label: "The row (Target Table Name | … | count_validation_last_run_date | data_validation_last_run_date | layer | source_incremental_column | target_incremental_column)", text: controlLine }],
+    check: "Each table's row has both dates, `layer` = `" + c.layer + "` and both incremental columns."
+  };
+
+  var devOnly = "The incremental queries build the Snowflake name from `--environment` as typed [utils/utility.py:625] [utils/utility.py:665]: `dev` and `stg` give the right database, " +
+                "but `prod` gives `prod_..._BRONZE` where the database is `PRD_..._BRONZE`. Run incremental on dev or stg only until that's fixed.";
+  var base = "python main.py --layer_type " + c.layer + " --tables " + c.table + " --run_type historical --environment dev";
+  var run = {
+    t: "Run one small table, one check at a time", min: 5,
+    files: ["main.py"],
+    body: ["Run the three commands in order. Each writes the YAML for its check first, then validates [utils/utility.py:588].",
+           "Read the **YAML** lines in the log. **NEW / UPDATED / UNCHANGED / PRESENT**: the YAML is ready. **FAILED**: the reason is on the same line and nothing was changed. Fix it (usually a workbook cell or a mapping row) and run again.",
+           "A line `ERROR ... Fix this and run again: ...` means an input problem (workbook row, mapping sheet, flag, creds): the message names the file, sheet and row to fix. A traceback means a code error: report it.",
+           "Exit code **0**: everything matched. **2**: a check found differences. **1**: a FAILED table or a system error.",
+           "The YAML is written to `config/historical/" + c.layer + "/`. The data YAML's source query should name `" + c.db + "." + c.schema + "." + c.table + "`.",
+           "Start small. Never run a huge table without a filter: `notes` has 100M rows."],
+    blocks: [{ label: "1. Schema check (needs the type mapping)", text: base + " --schema_validation yes --count_validation no --data_validation no" },
+             { label: "2. Row counts", text: base + " --schema_validation no --count_validation yes --data_validation no" },
+             { label: "3. Data compare (needs a primary key, or source_key_columns in the row)", text: base + " --schema_validation no --count_validation no --data_validation yes" }],
+    check: "Each run lists the table as NEW or UNCHANGED, and exits 0 or 2."
+  };
+
+  // ---- more tables for an application that is already set up ----
+  if (c.kind === "more") {
+    S.push(factsStep, row, mapping);
+    if (c.incr) { control.warn = [devOnly]; S.push(control); }
+    S.push(run);
+    return S;
+  }
+
+  // ---- a new application on an engine we already have ----
+  if (c.kind === "app") {
+    S.push(factsStep);
+    S.push({
+      t: "Check that the connection we have can reach it", min: 2,
+      files: ["creds/dev.yaml", "db/factory.py:15"],
+      body: pg ? ["`creds/<env>.yaml` has **one** `postgres` block, and it connects to the database `fms`. `get_database()` opens one connection per engine [db/factory.py:15].",
+                  "PostgreSQL reads only the database it's connected to, so " + c.app + " has to live in `fms` (its own schema there is fine)."]
+               : ["`creds/<env>.yaml` has **one** `mssql` block: one server, database `DevT5000`. `get_database()` opens one connection per engine [db/factory.py:15].",
+                  "SQL Server can read another database on the **same server** by its three-part name, `[OtherDb].[dbo].[Table]`, which is how the YAML writes it, as long as the login can read that database."],
+      ask: [{ label: pg ? "Yes, it's in fms" : "Yes, same server, and the login can read it" },
+            { label: pg ? "No, it has its own database" : "No, it's on another server", stop: [
+                "**One connection per engine.** " + c.app + " can't be reached through the connection the framework opens today [db/factory.py:15].",
+                "What's needed first: a way for a workbook row to name its connection, for example a `source_connection` column that names a block in `creds/<env>.yaml`. That's a design change: agree on it before adding rows."] }]
+    });
+    S.push({
+      t: "Check that no table name is already taken", min: 2,
+      files: ["config/historical/" + c.layer + "/data_validation/"],
+      body: ["YAML is written per layer and table: `config/<run_type>/" + c.layer + "/data_validation/<table>.yaml`.",
+             "If " + c.existing + " already has a table of the same name (say `users`), the two applications would write the same file. Look in the folder above for each of your table names."],
+      ask: [{ label: "None of the names is taken" },
+            { label: "A name is already taken", stop: ["**Two applications, one file name.** Decide between a folder per application and a prefix on the table name before going on. Both change where `config_dir_for()` writes [yaml_generation/generate_yaml.py:343]."] }]
+    });
+    S.push(row, mapping, snowflake);
+    if (c.incr) { control.warn = [devOnly]; S.push(control); }
+    S.push(run);
+    return S;
+  }
+
+  // ---- a new engine, or a layer of its own ----
+  S.push(factsStep, {
+    t: "Create the master workbook from the template", min: 3, download: true,
+    files: ["yaml_generation/master_files/" + c.workbook, "new_application_onboarding/templates/TEMPLATE_layer_master.xlsx"],
+    body: ["Download the template (button below), or copy `new_application_onboarding/templates/TEMPLATE_layer_master.xlsx`.",
+           "Save it as `yaml_generation/master_files/" + c.workbook + "`.",
+           "Rename the sheet **Postgres schema mapping** to **" + mapSheet + "**. It must match the name you register two steps from now (case doesn't matter).",
+           "It has the two standard sheets, **Sheet1** and the type mapping, and nothing else: keep it that way, with no extra sheets or columns. Delete the example rows; the next steps give you the rows to paste."],
+    check: "The file is in `yaml_generation/master_files/` with **Sheet1** and a **" + mapSheet + "** sheet."
+  }, row, mapping, {
+    t: "Register the layer and its workbook (developer)", min: 3,
+    files: ["yaml_generation/filter_files.py:114", "yaml_generation/filter_files.py:142"],
+    body: ["`LAYERS` maps each `--layer_type` to its engine key. The workbook is the layer name plus `_master.xlsx`, and `BRONZE_LAYERS` (the command-line choices) is read from `LAYERS`. `SCHEMA_SHEETS` says which sheet holds the type mapping. No other file in the folder is read.",
+           "**Add** one entry to each dict, after the last one. Keep every entry that's already there (bronze_postgres_edge, bronze_mssql_sitelink, bronze_mysql_crm, the Newbook layers and any newer one)."],
+    code: '# LAYERS: add\n    "' + c.layer + '": "' + c.engine + '",\n# SCHEMA_SHEETS: add\n    "' + c.engine + '": "' + mapSheet + '",',
+    check: "`python yaml_generation/filter_files.py` prints **filter_files self-check passed**."
+  }, c.reuse ? {
+    t: "Give the layer its rules: a copy of the `" + c.reuse.rules + "` block (developer)", min: 5,
+    files: ["yaml_generation/db_rules.py:40", "yaml_generation/db_rules.py:284"],
+    body: ["The database is " + c.reuse.label + ", so the SQL is the same as an existing layer's. Copy the whole `\"" + c.reuse.rules + "\": {...}` block in `RULES`, paste it below the last block, and change only its key to `\"" + c.engine + "\"` and its `label` to `\"" + c.label + "\"`.",
+           "Add `\"" + c.engine + "\"` to `SOURCE_TYPES`, after the last entry, or `--layer_type " + c.layer + "` is refused with **has no YAML generation**.",
+           "Keep every other key as the copied block has it." + (c.reuse.shared
+             ? " The source is **Snowflake**: the `newbook` block's `catalogue_prefix` reads the catalogue through the source database, and `fivetran_source` reads the key with SHOW PRIMARY KEYS and keeps only `_FIVETRAN_ACTIVE = TRUE` rows. Never use the key `snowflake`: that block is the target's."
+             : "")],
+    code: '# RULES: add after the last block (a copy of "' + c.reuse.rules + '", two values changed)\n    "' + c.engine + '": {\n        "label": "' + c.label + '",\n        ... every other line exactly as in "' + c.reuse.rules + '" ...\n    },\n\n# SOURCE_TYPES: add "' + c.engine + '" at the end',
+    check: "`python -m pytest yaml_generation/tests/test_db_rules.py -q` passes."
+  } : {
+    t: "Teach the generator the " + c.label + " dialect (developer)", min: 15,
+    files: ["yaml_generation/db_rules.py:40", "yaml_generation/db_rules.py:284"],
+    body: ["Add the block below to `RULES`, then change every value to " + c.label + "'s way: how a name is quoted, the text type, true/false, trim, the timestamp and date formats, the type families and the `schema_query`. The comments at the top of `db_rules.py` explain each key. The `mysql_crm` block is the most recent one written from scratch: start from it.",
+           "Types that can't become text (like SQL Server's rowversion) go in `refused_types`: the table then fails with a reason instead of comparing nonsense.",
+           "Add `\"" + c.engine + "\"` to `SOURCE_TYPES`, after the last entry, or `--layer_type " + c.layer + "` is refused with **has no YAML generation**.",
+           "An engine whose database is also its schema (like MySQL) sets `two_part_names`: names are written `schema`.`table`, and the workbook's source_schema holds the database name.",
+           "Check each value on the real " + c.label + " server before you rely on it."],
+    code: '"' + c.engine + '": {\n    "label": "' + c.label + '",\n    "has_primary_keys": True,\n    "quote": (\'`\', \'`\'),          # how a name is quoted\n' +
+          '    "text_type": "CHAR",\n    "true": "1", "false": "0",\n    "trim": "TRIM({c})",\n    "timestamp": "DATE_FORMAT({c}, \'%Y-%m-%d %H:%i:%s.%f\')",\n' +
+          '    "date": "DATE_FORMAT({c}, \'%Y-%m-%d\')",\n    "boolean_types": {...}, "timestamp_types": {...}, "date_types": {...},\n' +
+          '    "text_types": {...}, "large_text_types": set(), "integer_types": {...},\n    "json_types": {...}, "refused_types": set(),\n' +
+          '    "schema_query": "... information_schema.columns ... \'{schema}\' ... \'{table_name}\' ...",\n},',
+    check: "`python -m pytest yaml_generation/tests/test_db_rules.py -q` passes, with a test for the new block next to the others."
+  });
+  connectorSteps(c).forEach(function (s) { S.push(s); });
+  S.push({
+    t: "Open the layer to the command line (developer)", min: 2,
+    files: ["utils/utility.py:20"],
+    body: ["**No edit here.** `BRONZE_LAYERS` at the top of `utils/utility.py` [utils/utility.py:20] is read from `filter_files.LAYERS`, so the layer added there is already a `--layer_type` choice, with its output paths, schema validation, yes defaults and YAML generation.",
+           "The workbook **must** be called `" + c.layer + "_master.xlsx`: the framework finds it from the layer name."],
+    code: '# nothing to add: BRONZE_LAYERS = tuple(filter_files.LAYERS)',
+    warn: ["The key `" + c.engine + "` must be the same **everywhere**: `LAYERS`, `RULES`, `SOURCE_TYPES`, `SCHEMA_SHEETS`, `get_database()` and the creds block."],
+    check: "`python main.py --layer_type " + c.layer + " --help` runs without **invalid choice**."
+  }, snowflake);
+  if (c.incr) {
+    control.warn = [devOnly, "`check_freshness()` reads `source_database.source_schema.table` on the source [utils/utility.py:625]. An engine with no schema level (MySQL: blank source_schema) gets a broken name there: run historical only on such a layer until that query handles it."];
+    S.push(control);
+  }
+  S.push({
+    t: "Run the tests (developer)", min: 3,
+    files: ["yaml_generation/tests/"],
+    body: ["The tests use fake databases, so they run without access to " + c.label + ".",
+           "Add the new engine to a test where it matters (look at the `mssql` tests in `test_db_rules.py` and `test_filter_files.py`)."],
+    code: "python -m pytest yaml_generation/tests -q\npython yaml_generation/filter_files.py\npython yaml_generation/yaml_builder.py",
+    check: "Every test passes, and both self-checks print **passed**."
+  }, run);
+  return S;
+}
+
+// Start the guide when its tab is first opened, so the greeting matches the time it's read.
+var guideStarted = false;
+document.querySelector('.tabs button[data-view="guide"]').addEventListener("click", function () {
+  if (!guideStarted) { guideStarted = true; gStart(); }
+});
+</script>
+</body>
+</html>
