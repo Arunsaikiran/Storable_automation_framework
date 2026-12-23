@@ -188,6 +188,9 @@ def incremental_window(pairs, column: str, source_rules: dict, target_rules: dic
     The window is always written, by name: the source as the source reports it (lower case when it lacks the column),
     the target in upper case. The validation query then fails on a side that lacks the column; the schema check reports it.
     """
+    # CHANGE: YAML generation (21/12/2026). An expression, e.g. COALESCE(dUpdated, dCreated), is written as it is, not quoted.
+    if "(" in column:
+        return window_condition(column), window_condition(target_column or column), []
     norm, target_norm = normalize_name(column), normalize_name(target_column or column)
     source = next((s for s, _, _, _, name in pairs if name == norm), None)
     target = next((t for _, _, t, _, name in pairs if name == target_norm), None)

@@ -159,4 +159,11 @@ def test_an_engine_with_no_schema_query_is_refused():
 def test_every_source_writes_floats_as_snowflake_does(source):
     """Snowflake FLOAT is written with 6 decimals, so every source must write its floats the same way."""
     rules = RULES[source]
-    assert rules["float_types"] and rules["float"].endswith("(38,6))"), source
+    assert rules["float_types"] and "(38,6))" in rules["float"], source
+
+
+@pytest.mark.parametrize("engine", ["postgres", "snowflake"])
+def test_huge_floats_skip_the_38_6_cast(engine):
+    """units.height 4.567e141 overflows (38,6); both sides write it as mantissa 'e' exponent instead."""
+    sql = RULES[engine]["float"].format(c='"height"')
+    assert sql.startswith('CASE WHEN ABS("height") >= 1e32 THEN') and "|| 'e' ||" in sql and sql.endswith("END")

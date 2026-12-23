@@ -4,6 +4,8 @@ from utils.utility import get_logger, create_summary, get_incremental_dates, upd
 from utils.exceptions import NoNewDataError,NoNewSyncError,FreshnessCheckError,NoSyncDates
 # CHANGE: YAML generation. Flattens the json_columns of a generated YAML (jsonb, json, hstore) before the comparison.
 from utils.json_normalize import flatten_columns
+# CHANGE: CDC lag (draft). Labels SiteLink failing rows that changed after the last Fivetran sync.
+from utils.cdc_lag import cdc_changed_after_sync, label_rows
 from datetime import datetime
 import time
 import pyodbc
@@ -91,6 +93,7 @@ def validate_data(ctx):
                     summary = validation_config.get("summary")
 
                 sync_date = None
+                max_updated_at = None   # CHANGE: YAML generation (F2 option A). Set only by an incremental window.
                 try:
                     batch_start_time = datetime.now()
                     source_df = pd.DataFrame()
@@ -160,7 +163,8 @@ def validate_data(ctx):
 
                     if source_df.equals(target_df):
                         logger.info("Match/Mismatch: Match")
-                        status = "PASS"
+                        # CHANGE: YAML generation. 0 rows on both sides is NO DATA, not PASS: nothing was compared.
+                        status = "PASS" if source_rows else "NO DATA"
                         logger.info(
                         "Validation passed for table=%s for the validation=%s",
                         table_name,
@@ -176,7 +180,7 @@ def validate_data(ctx):
 
                         if sync_date is not None:
                             logger.info("Updating control table")
-                            update_control_table(control_table_path,target_table_name,layer[0],'data',sync_date,environment)
+                            update_control_table(control_table_path,target_table_name,layer[0],'data',sync_date,environment,window_end=max_updated_at)
 
                     else:
                         logger.info("Match/Mismatch: Mismatch")
@@ -210,6 +214,22 @@ def validate_data(ctx):
                         ))
                         mismatch_count = len(diff_df)
 
+                        # CHANGE: CDC lag (draft). SiteLink (mssql) only: label failing keys CDC committed after the last sync.
+                        # Status stays FAIL; the reason goes to the summary's failure_reason.
+                        changed, failure_reason = None, None
+                        if source == "mssql" and sync_date is not None:
+                            try:
+                                changed = cdc_changed_after_sync(source_obj, validation_config.get("source_schema", "dbo"), source_table_name, sourcecolumn, sync_date)
+                            except Exception:
+                                logger.warning("CDC lag check failed for table=%s", table_name, exc_info=True)
+                        if changed is not None:
+                            failing = set(diff_df.index) | set(source_df.index.symmetric_difference(target_df.index))
+                            n_changed = len(failing & changed.keys())
+                            failure_reason = (f"CDC: {n_changed} of {len(failing)} failing row(s) changed in SiteLink after the last sync ({sync_date})"
+                                              + ("; all sync lag" if failing and n_changed == len(failing) else "; the rest are not sync lag"))
+                            missing_in_source_df = label_rows(missing_in_source_df, len(sourcecolumn), changed)
+                            missing_in_target_df = label_rows(missing_in_target_df, len(sourcecolumn), changed)
+
                         writer_kwargs = {
                             "engine": "openpyxl",
                             "mode": "a" if os.path.exists(filepath) else "w"
@@ -228,6 +248,7 @@ def validate_data(ctx):
                                     col_df =  diff_df.loc[:,col]
                                     col_df = col_df.reset_index()
                                     col_df = col_df[col_df.notna().all(axis=1)]
+                                    col_df = label_rows(col_df, len(sourcecolumn), changed)   # CHANGE: CDC lag (draft)
                                     col_df_count = len(col_df)
                                     failure_percentage = round((col_df_count / mismatch_count) * 100, 2)
                                     #col_df.iloc[:2000].to_excel(writer, sheet_name=col.rsplit('_', 1)[0], index=False)
@@ -272,7 +293,7 @@ def validate_data(ctx):
                         batch_start_time_str = batch_start_time.strftime("%H:%M:%S")
                         batch_end_time_str = batch_end_time.strftime("%H:%M:%S")
                         total_batch_time_taken = time.strftime("%H:%M:%S",time.gmtime(diff_batch.total_seconds()))
-                        create_summary(run_at,run_id,validation_name,table_name,source,target_table_name,target,status,output_path,source_rows,target_rows,filepath,batch_start_time_str,batch_end_time_str,total_batch_time_taken,missing_in_source,missing_in_target,mismatch_count,layer_type=layer[0],report_pack=report_pack[0] if layer[0] == "reports" else None,report_tile=report_tile if layer[0] == "reports" else None,test_case=test_case if layer[0] == "reports" else None,summary=summary if layer[0] == "reports" else None)
+                        create_summary(run_at,run_id,validation_name,table_name,source,target_table_name,target,status,output_path,source_rows,target_rows,filepath,batch_start_time_str,batch_end_time_str,total_batch_time_taken,missing_in_source,missing_in_target,mismatch_count,layer_type=layer[0],report_pack=report_pack[0] if layer[0] == "reports" else None,report_tile=report_tile if layer[0] == "reports" else None,test_case=test_case if layer[0] == "reports" else None,summary=summary if layer[0] == "reports" else None,failure_reason=failure_reason)   # CHANGE: CDC lag (draft)
                         # CHANGE: YAML generation. As on PASS, the control table is updated only when there is a freshness watermark.
                         # A historical run has no sync date, and writing it would store 'None' as the watermark.
                         # Dont update control table on a failure
@@ -285,7 +306,7 @@ def validate_data(ctx):
                     error_message = e
                     logger.info("Skipping table=%s validation=%s: %s", table_name, validation_name, e)
                     status = "FAIL"
-                    # CHANGE: YAML generation (14/12/2026). Was create_summary_count, which exists only in count_validation.py (NameError).
+                    # CHANGE: YAML generation. Was create_summary_count, which exists only in count_validation.py (NameError).
                     create_summary(run_at,run_id,validation_name,source_table_name,source,target_table_name,target,status,output_path,error_message=error_message,layer_type=layer[0],report_pack=report_pack[0] if layer[0] == "reports" else None,report_tile=report_tile,test_case=test_case,summary=summary)
                     continue
 
@@ -299,7 +320,7 @@ def validate_data(ctx):
                 except NoNewSyncError as e:
                     error_message = e
                     logger.info("Skipping table=%s validation=%s: %s", table_name, validation_name, e)
-                    status = "FAIL"
+                    status = "NO CHANGE"   # CHANGE: 23/12/2026. Nothing synced since the last passed run, so not a failure.
                     create_summary(run_at,run_id,validation_name,source_table_name,source,target_table_name,target,status,output_path,error_message=error_message,layer_type=layer[0],report_pack=report_pack[0] if layer[0] == "reports" else None,report_tile=report_tile,test_case=test_case,summary=summary)
                     continue
 

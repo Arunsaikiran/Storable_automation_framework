@@ -107,6 +107,7 @@ def validate_count(ctx):
                 target_table_name = validation_config.get("target_table_name",'')
             
                 sync_date = None
+                max_updated_at = None   # CHANGE: YAML generation (F2 option A). Set only by an incremental window.
                 try:
                     batch_start_time = datetime.now()
                     source_df = pd.DataFrame()
@@ -170,7 +171,8 @@ def validate_count(ctx):
                     #Comparison
                     if source_df.equals(target_df):
                         logger.info("Match/Mismatch: Match")
-                        status = "PASS"
+                        # CHANGE: YAML generation. 0 rows on both sides is NO DATA, not PASS: nothing was compared.
+                        status = "PASS" if source_rows != "0" else "NO DATA"
                         logger.info(
                         "Validation passed for table=%s for the validation=%s",
                         table_name,
@@ -185,7 +187,7 @@ def validate_count(ctx):
                         create_summary_count(run_at,run_id,validation_name,source_table_name,source,target_table_name,target,status,output_path,source_rows,target_rows,batch_start_time_str,batch_end_time_str,total_batch_time_taken,layer_type=layer[0])
                         if sync_date is not None:
                             logger.info("Updating control table")
-                            update_control_table(control_table_path,target_table_name,layer[0],'count',sync_date,environment)
+                            update_control_table(control_table_path,target_table_name,layer[0],'count',sync_date,environment,window_end=max_updated_at)
 
                     else:
                         logger.info("Match/Mismatch: Mismatch")
@@ -228,7 +230,7 @@ def validate_count(ctx):
                 except NoNewSyncError as e:
                     error_message = e
                     logger.info("Skipping table=%s validation=%s: %s", table_name, validation_name, e)
-                    status = "FAIL"
+                    status = "NO CHANGE"   # CHANGE: 23/12/2026. Nothing synced since the last passed run, so not a failure.
                     create_summary_count(run_at,run_id,validation_name,source_table_name,source,target_table_name,target,status,output_path,error_message=error_message,layer_type=layer[0])
                     continue
 

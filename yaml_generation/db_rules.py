@@ -62,7 +62,9 @@ RULES = {
         "array_json": "TO_JSON({c})",
         # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals on both sides: 6.1 and 6.099999905 match.
         "float_types": {"real", "double precision"},
-        "float": "CAST({c} AS NUMERIC(38,6))",
+        # CHANGE: YAML generation (15/12/2026). >= 1e32 overflows NUMERIC(38,6) (units.height 4.567e141): write it as 4.567185e141.
+        "float": ("CASE WHEN ABS({c}) >= 1e32 THEN CAST(CAST({c} / POWER(10, FLOOR(LOG(ABS({c})))) AS NUMERIC(38,6)) AS TEXT)"
+                  " || 'e' || CAST(FLOOR(LOG(ABS({c}))) AS TEXT) ELSE CAST(CAST({c} AS NUMERIC(38,6)) AS TEXT) END"),
         "binary_types": {"bytea"},
         # CHANGE: YAML generation (03/12/2026). MD5 of the upper-case hex, as on Snowflake: a 10 KB bytea is 32 characters.
         "binary": "MD5(UPPER(ENCODE({c}, 'hex')))",
@@ -316,7 +318,9 @@ RULES = {
         "binary": "MD5(TO_VARCHAR({c}, 'HEX'))",
         # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals, as every source writes them.
         "float_types": {"float"},
-        "float": "CAST({c} AS NUMBER(38,6))",
+        # CHANGE: YAML generation (15/12/2026). >= 1e32 overflows NUMBER(38,6): written as 4.567185e141, as on PostgreSQL.
+        "float": ("CASE WHEN ABS({c}) >= 1e32 THEN CAST(CAST({c} / POWER(10, FLOOR(LOG(10, ABS({c})))) AS NUMBER(38,6)) AS STRING)"
+                  " || 'e' || CAST(FLOOR(LOG(10, ABS({c}))) AS STRING) ELSE CAST(CAST({c} AS NUMBER(38,6)) AS STRING) END"),
         "refused_types": set(),
         "schema_query": (
             "SELECT\n"
