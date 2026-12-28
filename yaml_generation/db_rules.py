@@ -66,6 +66,8 @@ RULES = {
         "binary_types": {"bytea"},
         # CHANGE: YAML generation (03/12/2026). MD5 of the upper-case hex, as on Snowflake: a 10 KB bytea is 32 characters.
         "binary": "MD5(UPPER(ENCODE({c}, 'hex')))",
+        "numeric_types":{'numeric'},
+        "numeric":"TRIM_SCALE({c})::text",
         "refused_types": set(),
         "schema_query": (
             "SELECT\n"
@@ -310,10 +312,11 @@ RULES = {
         "date_types": {"date"},
         "text_types": {"text", "varchar"},
         "large_text_types": set(),
-        "integer_types": {"number"},
+        "numeric_types": {"number"},
         # CHANGE: YAML generation (03/12/2026). MD5 of upper-case hex, whatever the session's BINARY_OUTPUT_FORMAT.
         "binary_types": {"binary"},
         "binary": "MD5(TO_VARCHAR({c}, 'HEX'))",
+        "numeric":"{c}::FLOAT",
         # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals, as every source writes them.
         "float_types": {"float"},
         "float": "CAST({c} AS NUMBER(38,6))",
@@ -407,8 +410,6 @@ def kind_of(dtype, rules) -> str:
         return "text"
     if t in rules["large_text_types"]:
         return "large_text"
-    if t in rules["integer_types"]:
-        return "integer"
     if t in rules.get("json_types", set()):
         return "json"
     if t.endswith("[]") and "array_json" in rules:   # an array, written as JSON and flattened like json
@@ -421,6 +422,8 @@ def kind_of(dtype, rules) -> str:
         return "binary"
     if t in rules.get("geometry_types", set()):   # only MySQL Marketplace: GeoJSON, flattened like json
         return "geometry"
+    if t in rules.get("numeric_types", set()):
+        return "numeric"
     return "other"
 
 
