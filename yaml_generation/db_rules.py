@@ -363,6 +363,42 @@ RULES = {
             "WHERE TABLE_CATALOG = '{database}' AND table_schema = '{schema}' AND TABLE_NAME = '{table_name}'\n"
             "ORDER BY table_name, ordinal_position;"),
     },
+    "postgres_websites": {
+        "label": "PostgreSQL Websites",
+        "has_primary_keys": True,
+        "pg_catalog": True,
+        "quote": ('"', '"'),
+        "text_type": "TEXT",
+        "true": "true",
+        "false": "false",
+        "trim": "TRIM({c})",
+        "timestamp": "TO_CHAR({c}, 'YYYY-MM-DD HH24:MI:SS.US')",
+        "date": "TO_CHAR({c}, 'YYYY-MM-DD')",
+        "boolean_types": {"boolean"},
+        "timestamp_types": {"timestamp without time zone", "timestamp with time zone"},
+        "date_types": {"date"},
+        "text_types": {"character varying", "character", "text"},
+        "large_text_types": set(),
+        "integer_types": {"integer", "bigint", "smallint"},
+        "json_types": {"jsonb", "json", "hstore"},
+        "array_json": "TO_JSON({c})",
+        # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals on both sides: 6.1 and 6.099999905 match.
+        "float_types": {"real", "double precision"},
+        "float": "CAST({c} AS NUMERIC(38,6))",
+        "binary_types": {"bytea"},
+        # CHANGE: YAML generation (03/12/2026). MD5 of the upper-case hex, as on Snowflake: a 10 KB bytea is 32 characters.
+        "binary": "MD5(UPPER(ENCODE({c}, 'hex')))",
+        "numeric_types":{'numeric'},
+        "numeric":"TRIM_SCALE({c})::text",
+        "refused_types": set(),
+        "schema_query": (
+            "SELECT\n"
+            "table_name,column_name,data_type,character_maximum_length,character_octet_length,numeric_precision,"
+            "numeric_precision_radix,numeric_scale,datetime_precision\n"
+            "FROM {database}.information_schema.columns\n"
+            "where table_schema = '{schema}' and table_name = '{table_name}'\n"
+            "order by table_name,ordinal_position;"),
+    },
 }
 
 # CHANGE: YAML generation. Newbook split into one layer per Snowflake schema (bronze_newbook_common, _corporation, _instances,
@@ -382,7 +418,7 @@ RULES["mssql_molo"] = {**RULES["mssql"], "label": "SQL Server Molo",
 # catalogue_prefix), never "snowflake" itself: that block is the target's (no keys read, catalogue through the target database).
 # The target is not listed here: each workbook row names it (target_application), Snowflake or another engine (CRM: MySQL CRM).
 SOURCE_TYPES = ["postgres", "mssql", "mssql_molo", "athena", "redshift", "mysql_crm", "mysql_ess", "mysql_marketplace",
-                "newbook_common", "newbook_corporation", "newbook_instances", "newbook_login"]
+                "newbook_common", "newbook_corporation", "newbook_instances", "newbook_login","postgres_websites"]
 
 # Lengths and precisions in a type name, e.g. "(10,2)" or "(3)".
 _LENGTH = re.compile(r"\(\s*\d+\s*(,\s*\d+\s*)?\)")
