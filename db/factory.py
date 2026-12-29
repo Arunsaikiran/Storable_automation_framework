@@ -20,8 +20,8 @@ def get_database(db_type,BASE_DIR,env):
     with open(creds_path) as f:
         file = yaml.safe_load(f)    
 
-    if db_type == "postgres":
-        postgres = file['postgres']
+    if db_type in  ("postgres","postgres_websites"):
+        postgres = file[db_type]
         dbname = postgres['dbname']
         host = postgres['host']
         user = postgres['user']
