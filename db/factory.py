@@ -26,7 +26,8 @@ def get_database(db_type,BASE_DIR,env):
         host = postgres['host']
         user = postgres['user']
         password = postgres['password']
-        db = Postgres(dbname=dbname,host=host,user=user,password=password,port=5432)
+        port =  postgres['port']
+        db = Postgres(dbname=dbname,host=host,user=user,password=password,port=port)
 
     # CHANGE: YAML generation (04/12/2026). mssql_molo (Molo, --layer_type bronze_mssql_molo) reuses the SQL Server connector.
     elif db_type in ('mssql', 'mssql_molo'):
@@ -36,7 +37,8 @@ def get_database(db_type,BASE_DIR,env):
         database = mssqlserver['database']
         uid = mssqlserver['uid']
         pwd = mssqlserver['pwd']
-        db = Mssqlserver(DRIVER=driver,SERVER=server,DATABASE=database,UID=uid,PWD=pwd)
+        port = mssqlserver['port']
+        db = Mssqlserver(DRIVER=driver,SERVER=server,DATABASE=database,UID=uid,PWD=pwd,PORT=port)
 
     elif db_type == "athena":
         athena = file['athena']
