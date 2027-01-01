@@ -14,6 +14,7 @@ import numpy as np
 # CHANGE: YAML generation (25/11/2026). Exclusions come from the master workbook's source/target exclude cells.
 from yaml_generation import filter_files
 from yaml_generation.yaml_builder import normalize_name
+from yaml_generation.db_rules import RULES  # CHANGE: YAML generation (30/12/2026). loose_names (MongoDB)
 
 logger = get_logger(__name__)
 
@@ -95,7 +96,9 @@ def validate_schema(ctx):
             source_df = source_df.replace({None: np.nan})
             logger.info("Source Query: %s", formatted_source_query)
             obj = get_database(target,BASE_DIR,environment)
-            target_table_name = table_name.upper() if str(target).lower() == "snowflake" else table_name
+            # CHANGE: YAML generation (30/12/2026). The entry's target_table_name, when the target is named otherwise (Mongo).
+            entry = table_config.get(table_name) or {}
+            target_table_name = entry.get("target_table_name") or (table_name.upper() if str(target).lower() == "snowflake" else table_name)
             formatted_target_query = target_query.format(table_name = target_table_name, env = env)
             target_df = obj.execute_query(formatted_target_query)
             target_df.columns = target_df.columns.str.lower()
@@ -108,6 +111,14 @@ def validate_schema(ctx):
             source_df['column_name_source'] = source_df['column_name_source'].str.lower()
             # CHANGE: YAML generation. The source type is lower-cased too, so the datatype_map lookup ignores case (see above).
             source_df['data_type_source'] = source_df['data_type_source'].str.strip().str.lower()
+            # CHANGE: YAML generation (30/12/2026). loose_names (MongoDB): companyid takes the target's company_id, as in the data
+            # YAML (yaml_builder.reconcile); an exact match wins, and a target already matched exactly is not taken twice.
+            if RULES.get(source, {}).get("loose_names"):
+                exact = set(target_df['column_name_target'])
+                loose = {name.replace("_", ""): name for name in exact}
+                taken = set(source_df['column_name_source']) & exact
+                source_df['column_name_source'] = source_df['column_name_source'].map(
+                    lambda n: n if n in exact or loose.get(n.replace("_", "")) in taken else loose.get(n.replace("_", ""), n))
 
             logger.info("Target Query: %s", formatted_target_query)
 
@@ -132,11 +143,13 @@ def validate_schema(ctx):
                 )
                 continue
 
+            # CHANGE: YAML generation (30/12/2026). Tables named otherwise (siteStyles, SITE_STYLES) are joined on the column only.
+            keys = ['column_name'] if entry.get("target_table_name") else ['table_name', 'column_name']
             join_df = source_df.merge(
                 target_df,
                 how='outer',
-                left_on=['table_name_source','column_name_source'],
-                right_on=['table_name_target','column_name_target'])
+                left_on=[f"{k}_source" for k in keys],
+                right_on=[f"{k}_target" for k in keys])
             join_df = join_df[~join_df['column_name_target'].isin(['_fivetran_active', '_fivetran_end', '_fivetran_start','_fivetran_synced'])]
 
             data_type_failure_counts = 0

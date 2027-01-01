@@ -62,7 +62,9 @@ RULES = {
         "array_json": "TO_JSON({c})",
         # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals on both sides: 6.1 and 6.099999905 match.
         "float_types": {"real", "double precision"},
-        "float": "CAST({c} AS NUMERIC(38,6))",
+        # CHANGE: YAML generation (15/12/2026). >= 1e32 overflows NUMERIC(38,6) (units.height 4.567e141): write it as 4.567185e141.
+        "float": ("CASE WHEN ABS({c}) >= 1e32 THEN CAST(CAST({c} / POWER(10, FLOOR(LOG(ABS({c})))) AS NUMERIC(38,6)) AS TEXT)"
+                  " || 'e' || CAST(FLOOR(LOG(ABS({c}))) AS TEXT) ELSE CAST(CAST({c} AS NUMERIC(38,6)) AS TEXT) END"),
         "binary_types": {"bytea"},
         # CHANGE: YAML generation (03/12/2026). MD5 of the upper-case hex, as on Snowflake: a 10 KB bytea is 32 characters.
         "binary": "MD5(UPPER(ENCODE({c}, 'hex')))",
@@ -79,6 +81,7 @@ RULES = {
     },
     "mssql": {
         "label": "SQL Server",
+        "catalogue_prefix": True,   # CHANGE: YAML generation (31/12/2026). Catalogue read through [<source_database>]., not the creds database.
         "has_primary_keys": True,
         "quote": ("[", "]"),
         "text_type": "NVARCHAR(MAX)",
@@ -101,7 +104,10 @@ RULES = {
         "money": "CAST({c} AS DECIMAL(38,4))",
         # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals on both sides: 6.1 and 6.099999905 match.
         "float_types": {"float", "real"},
-        "float": "CAST({c} AS DECIMAL(38,6))",
+        # CHANGE: YAML generation (30/12/2026). >= 1e32 overflows DECIMAL(38,6) (Molo reservations): mantissa 'e' exponent, as Snowflake.
+        "float": ("CASE WHEN ABS({c}) >= 1e32 THEN CAST(CAST({c} / POWER(CAST(10 AS FLOAT), FLOOR(LOG10(ABS({c})))) AS DECIMAL(38,6))"
+                  " AS NVARCHAR(50)) + 'e' + CAST(CAST(FLOOR(LOG10(ABS({c}))) AS INT) AS NVARCHAR(10))"
+                  " ELSE CAST(CAST({c} AS DECIMAL(38,6)) AS NVARCHAR(50)) END"),
         "schema_query": (
             "SELECT\n"
             "TABLE_NAME AS table_name,\n"
@@ -317,9 +323,13 @@ RULES = {
         "binary_types": {"binary"},
         "binary": "MD5(TO_VARCHAR({c}, 'HEX'))",
         "numeric":"{c}::FLOAT",
+        # CHANGE: YAML generation (30/12/2026). Exact integer text, used only for a MongoDB int or long (yaml_builder.mongo_kind).
+        "integer": "TO_VARCHAR({c})",
         # CHANGE: YAML generation (09/12/2026). Floats as fixed 6 decimals, as every source writes them.
         "float_types": {"float"},
-        "float": "CAST({c} AS NUMBER(38,6))",
+        # CHANGE: YAML generation (15/12/2026). >= 1e32 overflows NUMBER(38,6): written as 4.567185e141, as on PostgreSQL.
+        "float": ("CASE WHEN ABS({c}) >= 1e32 THEN CAST(CAST({c} / POWER(10, FLOOR(LOG(10, ABS({c})))) AS NUMBER(38,6)) AS STRING)"
+                  " || 'e' || CAST(FLOOR(LOG(10, ABS({c}))) AS STRING) ELSE CAST(CAST({c} AS NUMBER(38,6)) AS STRING) END"),
         "refused_types": set(),
         "schema_query": (
             "SELECT\n"
@@ -411,6 +421,31 @@ for _app in ("common", "corporation", "instances", "login"):
 RULES["mssql_molo"] = {**RULES["mssql"], "label": "SQL Server Molo",
                        "schema_query": RULES["mssql"]["schema_query"].replace("FROM {database}.", "FROM [{database}].")}
 
+# CHANGE: YAML generation (30/12/2026). Websites MongoDB (bronze_mongo_websites). No SQL: document_store makes the generator
+# read the catalogue from the connector and write a JSON pipeline (yaml_builder.mongo_query); db/mongodb.py makes the values text.
+# Types are $type names (lower case). loose_names: companyId matches COMPANY_ID (lower case, underscores removed).
+RULES["mongo_websites"] = {
+    "label": "MongoDB Websites",
+    "document_store": True,
+    "loose_names": True,
+    "two_part_names": True,   # the database is its schema; the workbook's source_schema may be blank
+    "has_primary_keys": True,  # always _id
+    "quote": ('"', '"'),
+    "text_type": "STRING",
+    "boolean_types": {"bool"},
+    "timestamp_types": {"date"},
+    "date_types": set(),
+    "text_types": {"string", "objectid"},
+    "large_text_types": set(),
+    "integer_types": {"int", "long"},
+    "float_types": {"double", "decimal"},
+    "json_types": {"object", "array"},
+    "binary_types": {"bindata"},
+    "refused_types": set(),
+    # CHANGE: YAML generation (30/12/2026). Not run as SQL: db/mongodb.py reads this form as the collection's field types.
+    "schema_query": "SELECT table_name, column_name, data_type FROM {database}.information_schema.columns WHERE table_name = '{table_name}'",
+}
+
 # CHANGE: YAML generation (25/11/2026). Excluded columns (Fivetran, uts) are no longer here: each master row names them per side.
 
 # The engine keys a layer may use as its SOURCE (filter_files.LAYERS). A source can be Snowflake too: the newbook_* keys are
@@ -418,7 +453,8 @@ RULES["mssql_molo"] = {**RULES["mssql"], "label": "SQL Server Molo",
 # catalogue_prefix), never "snowflake" itself: that block is the target's (no keys read, catalogue through the target database).
 # The target is not listed here: each workbook row names it (target_application), Snowflake or another engine (CRM: MySQL CRM).
 SOURCE_TYPES = ["postgres", "mssql", "mssql_molo", "athena", "redshift", "mysql_crm", "mysql_ess", "mysql_marketplace",
-                "newbook_common", "newbook_corporation", "newbook_instances", "newbook_login","postgres_websites"]
+                "newbook_common", "newbook_corporation", "newbook_instances", "newbook_login","postgres_websites",
+                "mongo_websites"]  # CHANGE: YAML generation (30/12/2026)
 
 # Lengths and precisions in a type name, e.g. "(10,2)" or "(3)".
 _LENGTH = re.compile(r"\(\s*\d+\s*(,\s*\d+\s*)?\)")
@@ -491,6 +527,8 @@ def schema_query(rules, schema, database=None) -> str:
 
 def list_tables(db, schema, prefix="", rules=None):
     """Base table names in one schema, sorted. Used by --tables all."""
+    if rules and rules.get("document_store"):   # CHANGE: YAML generation (30/12/2026). MongoDB: the collections
+        return db.list_collections()
     if _pg_catalog(rules):
         sql = (
             "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
@@ -511,6 +549,8 @@ def list_columns(db, schema, table, prefix="", rules=None):
     Read by position, not by name: PostgreSQL returns lower-case column names, Snowflake and SQL Server upper case.
     PostgreSQL types are read as format_type() prints them (lengths are removed by normalize_type).
     """
+    if rules and rules.get("document_store"):   # CHANGE: YAML generation (30/12/2026). MongoDB: fields read from the documents
+        return db.field_types(table)
     if _pg_catalog(rules):
         sql = (
             "SELECT a.attname, format_type(a.atttypid, a.atttypmod) "
@@ -556,6 +596,8 @@ def primary_key_columns(db, schema, table, rules, prefix="") -> list:
     """
     if not rules["has_primary_keys"]:
         return []
+    if rules.get("document_store"):   # CHANGE: YAML generation (30/12/2026). MongoDB: always _id
+        return ["_id"]
     if rules.get("fivetran_source"):
         return _snowflake_keys(db, schema, table, prefix)
     if _pg_catalog(rules):
@@ -571,8 +613,8 @@ def primary_key_columns(db, schema, table, rules, prefix="") -> list:
     else:
         sql = (
             "SELECT kcu.column_name "
-            "FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc "
-            "JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu "
+            f"FROM {prefix}INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc "   # CHANGE: YAML generation (31/12/2026). prefix: source database
+            f"JOIN {prefix}INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu "
             "ON kcu.constraint_name = tc.constraint_name "
             "AND kcu.table_schema = tc.table_schema AND kcu.table_name = tc.table_name "
             "WHERE tc.constraint_type = 'PRIMARY KEY' "

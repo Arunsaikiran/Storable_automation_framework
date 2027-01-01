@@ -57,7 +57,8 @@ def test_every_type_name_in_the_rules_is_lower_case(source):
             assert name == name.lower(), f"{source}.{key}: {name!r} must be lower case"
 
 
-@pytest.mark.parametrize("source", SOURCE_TYPES)
+# CHANGE: YAML generation (30/12/2026). MongoDB has no SQL rules: db/mongodb.py makes its values text.
+@pytest.mark.parametrize("source", [s for s in SOURCE_TYPES if not RULES[s].get("document_store")])
 def test_every_source_block_has_the_keys_the_generator_reads(source):
     for key in ("label", "quote", "text_type", "true", "false", "trim", "timestamp", "date", "has_primary_keys",
                 "boolean_types", "timestamp_types", "date_types", "text_types", "large_text_types",
@@ -155,8 +156,16 @@ def test_an_engine_with_no_schema_query_is_refused():
         db_rules.schema_query(ATH, "glue_db")
 
 
-@pytest.mark.parametrize("source", SOURCE_TYPES)
+# CHANGE: YAML generation (30/12/2026). MongoDB has no SQL rules: db/mongodb.py makes its values text.
+@pytest.mark.parametrize("source", [s for s in SOURCE_TYPES if not RULES[s].get("document_store")])
 def test_every_source_writes_floats_as_snowflake_does(source):
     """Snowflake FLOAT is written with 6 decimals, so every source must write its floats the same way."""
     rules = RULES[source]
-    assert rules["float_types"] and rules["float"].endswith("(38,6))"), source
+    assert rules["float_types"] and "(38,6))" in rules["float"], source
+
+
+@pytest.mark.parametrize("engine", ["postgres", "snowflake", "mssql"])
+def test_huge_floats_skip_the_38_6_cast(engine):
+    """units.height 4.567e141 overflows (38,6); both sides write it as mantissa 'e' exponent instead."""
+    sql = RULES[engine]["float"].format(c='"height"')
+    assert sql.startswith('CASE WHEN ABS("height") >= 1e32 THEN') and "'e'" in sql and sql.endswith("END")

@@ -337,7 +337,7 @@ def create_summary_schema(run_at,run_id,validation_type,source_table_name,source
                 summary_df.to_excel(writer, sheet_name="summary", index=False)
 
 
-def create_summary(run_at,run_id,validation_type,source_table_name,source_type,target_table_name,target_type,status,output_path,source_rows=None,target_rows=None,output_file_path=None,batch_start_time=None,batch_end_time=None,diff_batch=None,missing_in_source=0,missing_in_target=0,mismatch_count=0,error_message=None,layer_type=None,report_pack=None,report_tile=None,test_case=None,summary=None):
+def create_summary(run_at,run_id,validation_type,source_table_name,source_type,target_table_name,target_type,status,output_path,source_rows=None,target_rows=None,output_file_path=None,batch_start_time=None,batch_end_time=None,diff_batch=None,missing_in_source=0,missing_in_target=0,mismatch_count=0,error_message=None,layer_type=None,report_pack=None,report_tile=None,test_case=None,summary=None,failure_reason=None):
     summary_dict = {
         "run_id": run_id,
         "run_at": run_at,
@@ -355,6 +355,7 @@ def create_summary(run_at,run_id,validation_type,source_table_name,source_type,t
                         round(
                             (max(int(mismatch_count), int(missing_in_source), int(missing_in_target))/ int(source_rows)) * 100,2) if source_rows is not None and target_rows is not None and source_rows != 0 else None),
         "status": status,
+        "failure_reason": failure_reason,   # CHANGE: CDC lag (draft). Why a FAIL failed, e.g. CDC sync lag.
         "output_file_path":output_file_path,
         "batch_start_time": batch_start_time,
         "batch_end_time": batch_end_time,   
@@ -631,7 +632,7 @@ def check_freshness(source_conn,target_conn,source_table_name,target_table_name,
     control_df = pd.read_excel(control_table_path, dtype=str)
     # CHANGE: YAML generation (07/12/2026). Headers matched in lower case, as the generator reads them.
     control_df.columns = control_df.columns.str.strip().str.lower()
-    # CHANGE: YAML generation (17/11/2026). Layer names renamed (bronze_postgres_edge, bronze_mssql_sitelink); the queries are unchanged.
+    # CHANGE: YAML generation. Layer names renamed (bronze_postgres_edge, bronze_mssql_sitelink); the queries are unchanged.
     filt_df = control_df[
         control_df['target table name'].str.strip().str.lower()
         == target_table_name.strip().lower()
@@ -641,7 +642,7 @@ def check_freshness(source_conn,target_conn,source_table_name,target_table_name,
     source_database = fill_env(filt_df['source_database'].iloc[0], environment)
     target_schema = fill_env(filt_df['target_schema'].iloc[0], environment)
     target_database = fill_env(filt_df['target_database'].iloc[0], environment)
-    # CHANGE: YAML generation (25/11/2026). incremental_column is split per side in the master workbook: source query uses
+    # CHANGE: YAML generation. incremental_column is split per side in the master workbook: source query uses
     # source_incremental_column, target query uses target_incremental_column.
     source_incremental_column = filt_df['source_incremental_column'].iloc[0]
     target_incremental_column = filt_df['target_incremental_column'].iloc[0]
@@ -666,7 +667,14 @@ def check_freshness(source_conn,target_conn,source_table_name,target_table_name,
     target_df = target_conn.execute_query(target_query)
     logger.info("Source date: %s",source_df['max_date'].iloc[0])
     logger.info("Target date: %s",target_df['MAX_DATE'].iloc[0])
-    hours = (source_df['max_date'] - target_df['MAX_DATE']).dt.total_seconds() / 3600
+    # CHANGE: YAML generation (21/12/2026). An empty table has no max date and crashed the .dt below (16 SiteLink stg tables).
+    # Empty on both sides: no data. Empty on one side only: the freshness check fails.
+    source_empty, target_empty = pd.isna(source_df['max_date'].iloc[0]), pd.isna(target_df['MAX_DATE'].iloc[0])
+    if source_empty and target_empty:
+        raise NoNewDataError(f"No data for {target_table_name.lower()} ({layer_type}): table is empty on both sides")
+    if source_empty or target_empty:
+        return freshness_check, f"no {'source' if source_empty else 'target'} date", threshold
+    hours =(source_df['max_date'] - target_df['MAX_DATE']).dt.total_seconds() / 3600
     value = hours.iloc[0]
     hours_msg = f"{value:.2f}"
     logger.info(f"Hours: {hours_msg}")
@@ -703,6 +711,10 @@ def get_dates(validation,table_name,layer,target_conn,target_table_name,control_
     if rows.empty:
         raise ValueError(f"No {date_column} found for table '{table_name.lower()}' in {control_table_path}; seed a value first")
     previous_sync_date = rows.iloc[0]
+    # CHANGE: YAML generation (F2 option A). The window starts where the last passed window ended, so windows touch and a
+    # change Fivetran missed between two syncs is still compared. Blank or no column: window starts as before.
+    window_column = date_column.replace("_last_run_date", "_last_window_end")
+    last_window_end = control_df.loc[rows.index[0], window_column] if window_column in control_df else None
     if str(previous_sync_date) == 'nan':
         raise NoSyncDates(f"No dates found in {date_column} for table '{table_name.lower()}' in {control_table_path}")
 
@@ -742,6 +754,9 @@ def get_dates(validation,table_name,layer,target_conn,target_table_name,control_
 
     max_updated = _format_ts(pd.Timestamp(target_df['MAX_UPDATED'].iloc[0]))
     min_updated = _format_ts(pd.Timestamp(target_df['MIN_UPDATED'].iloc[0]))
+    if pd.notna(last_window_end) and str(last_window_end).strip() not in ("", "nan"):
+        logger.info(f"Table '{table_name}' ({layer}): window starts at the last window end {last_window_end}, not {min_updated}")
+        min_updated = str(last_window_end).strip()
     logger.info(f"Table '{table_name}' ({layer}): max_updated={max_updated}, min_updated={min_updated}")
 
     return max_updated,min_updated,max_fivetran_synced
@@ -829,7 +844,7 @@ def _update_control_workbook(file_location, table_name, layer, date_column, sync
 #         control_df.loc[mask, column] = str(value)
 #     control_df.to_csv(file_location, index=False)
 
-def update_control_table(file_location, table_name, layer, validation, sync_date, environment):
+def update_control_table(file_location, table_name, layer, validation, sync_date, environment, window_end=None):
     date_column = (
         f'{environment}_data_validation_last_run_date'
         if validation == 'data'
@@ -850,6 +865,9 @@ def update_control_table(file_location, table_name, layer, validation, sync_date
         return
 
     updates = {date_column: sync_date}
+    # CHANGE: YAML generation (F2 option A). An incremental PASS also stores where its window ended, for the next window.
+    if window_end is not None:
+        updates[date_column.replace("_last_run_date", "_last_window_end")] = window_end
     for column, value in updates.items():
         if column not in control_df.columns:
             logger.info(f"Column '{column}' not in control table; skipped")

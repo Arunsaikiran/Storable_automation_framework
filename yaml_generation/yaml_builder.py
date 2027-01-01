@@ -23,6 +23,7 @@ Known limits (see docs/YAML_Generation_Handover_Guide.docx)
 Self-check: python yaml_generation/yaml_builder.py
 """
 
+import json
 import os
 import re
 import sys
@@ -188,12 +189,21 @@ def incremental_window(pairs, column: str, source_rules: dict, target_rules: dic
     The window is always written, by name: the source as the source reports it (lower case when it lacks the column),
     the target in upper case. The validation query then fails on a side that lacks the column; the schema check reports it.
     """
+    # CHANGE: YAML generation (21/12/2026). An expression, e.g. COALESCE(dUpdated, dCreated), is written as it is, not quoted.
+    if "(" in column:
+        return window_condition(column), window_condition(target_column or column), []
     norm, target_norm = normalize_name(column), normalize_name(target_column or column)
     source = next((s for s, _, _, _, name in pairs if name == norm), None)
     target = next((t for _, _, t, _, name in pairs if name == target_norm), None)
     missing = [side for side, name in (("source", source), ("target", target)) if name is None]
     target_rules = target_rules or RULES["snowflake"]
     snowflake = target_rules is RULES["snowflake"]
+    if source_rules.get("document_store"):
+        # CHANGE: YAML generation (30/12/2026). MongoDB: a $match on the field as written; db/mongodb.py reads the bound dates.
+        missing = [side for side in missing if side != "source"] + ["source"] * (not any(p[0] == column for p in pairs))
+        window = f'{{"{column}": {{"$gte": {{"$date": :start_time}}, "$lte": {{"$date": :end_time}}}}}}'
+        return (window, window_condition(quote(target or (target_norm.upper() if snowflake else target_norm), target_rules)),
+                missing)
     return (window_condition(quote(source or norm, source_rules)),
             window_condition(quote(target or (target_norm.upper() if snowflake else target_norm), target_rules)), missing)
 
@@ -223,14 +233,24 @@ def reconcile(source_columns, target_columns, source_excluded, target_excluded, 
               EXCLUDED (the row's source_/target_exclude_columns; a column on both sides excluded on either is dropped).
     """
     result = Reconciliation()
-    target_by_norm = {}
+    # CHANGE: YAML generation (30/12/2026). loose_names (MongoDB): matched without underscores, companyId to COMPANY_ID, and
+    # the pair takes the target's name (company_id). Every other engine matches on normalize_name, as before.
+    # An exact match wins over a loose one, so blogsettings' id and _id do not both take _ID (30/12/2026).
+    loose = source_rules.get("loose_names")
+    target_by_norm, target_loose = {}, {}
     for name, dtype in target_columns:
         target_by_norm.setdefault(normalize_name(name), (name, dtype))
+        target_loose.setdefault(normalize_name(name).replace("_", ""), (name, dtype))
+    exact = {normalize_name(name) for name, _ in source_columns} & set(target_by_norm)
     matched = set()
 
     for name, dtype in source_columns:
-        norm = normalize_name(name)
-        target = target_by_norm.get(norm)
+        target = target_by_norm.get(normalize_name(name))
+        if loose and target is None:
+            target = target_loose.get(normalize_name(name).replace("_", ""))
+            if target and normalize_name(target[0]) in exact | matched:
+                target = None
+        norm = normalize_name(target[0] if target else name)
         excluded = "EXCLUDED" if norm in source_excluded or (target and norm in target_excluded) else None
         if target:
             matched.add(norm)
@@ -412,6 +432,35 @@ def flattened_columns(pairs, source_rules: dict) -> dict:
             if s and t and kind_of(s_type, source_rules) in ("json", "array", "geometry")}
 
 
+def mongo_kind(source_type, target_type, target_rules) -> str:
+    """CHANGE: YAML generation (30/12/2026). How db/mongodb.py makes a MongoDB value text, to match the target's SQL rule."""
+    rules = RULES["mongo_websites"]
+    kind = kind_of(source_type, rules)
+    integer = normalize_type(source_type) in rules["integer_types"]   # kind_of has no integer kind
+    if kind == "float" or integer:
+        if target_type and kind_of(target_type, target_rules) == "float":
+            return "float"
+        # An int or long is compared exactly: ::FLOAT printed sites.facebook_pixel_id 1680502732095390 as 1.68050273209539e+15.
+        return "integer" if integer else "number"
+    if kind == "text" and target_type and kind_of(target_type, target_rules) == "numeric":
+        return "number_text"   # sites.facebookPixelId: digits or '' in MongoDB, NUMBER in Snowflake ('' lands as NULL)
+    return kind if kind in ("timestamp", "boolean", "json", "binary") else "text"
+
+
+def mongo_query(spec: TableSpec, filters: Filters, stages, columns=None) -> str:
+    """CHANGE: YAML generation (30/12/2026). A MongoDB query as db/mongodb.py reads it: {collection, pipeline, columns}.
+
+    The window $match is inserted as text: its :start_time and :end_time are bound by the validators before it is JSON.
+    """
+    if filters.source_where:
+        raise ValueError("a MongoDB source filter is not supported yet: leave the source filter cells blank")
+    mark = "__window__"
+    doc = {"collection": spec.table, "pipeline": [{"$match": mark}] * bool(filters.source_window) + stages}
+    if columns:
+        doc["columns"] = columns
+    return json.dumps(doc, indent=1).replace(f'"{mark}"', filters.source_window or "")
+
+
 def build_data_entry(spec: TableSpec, pairs, key_columns, filters: Filters, case_insensitive=()) -> dict:
     """The data_validation block: both normalised SELECTs, the key, and the names the framework reads.
 
@@ -421,18 +470,29 @@ def build_data_entry(spec: TableSpec, pairs, key_columns, filters: Filters, case
     source_rules = RULES[spec.source_type]
     snow = RULES[spec.target_type]
     key = key_expression(key_columns)
-    source_items = [side_item(s, alias_for(n), s_type, source_rules, MISSING_IN_SOURCE, n in case_insensitive,
-                              source_kind(s_type, t_type, source_rules, snow))
-                    for s, s_type, _, t_type, n in pairs]
-    target_items = [side_item(t, alias_for(n), t_type, snow, MISSING_IN_TARGET, n in case_insensitive)
-                    for _, _, t, t_type, n in pairs]
+    # CHANGE: YAML generation (30/12/2026). A MongoDB int or long on a NUMBER target is printed exactly (TO_VARCHAR), not via ::FLOAT.
+    exact = lambda s_type, t_type: (source_rules.get("document_store") and s_type and t_type
+                                    and mongo_kind(s_type, t_type, snow) in ("integer", "number_text") and kind_of(t_type, snow) == "numeric")
+    target_items = [side_item(t, alias_for(n), t_type, snow, MISSING_IN_TARGET, n in case_insensitive,
+                              "integer" if exact(s_type, t_type) else None)
+                    for _, s_type, t, t_type, n in pairs]
+    if source_rules.get("document_store"):   # CHANGE: YAML generation (30/12/2026). MongoDB: a pipeline, not SQL
+        fields = {s: 1 for s, _, _, _, _ in pairs if s}
+        source_query = mongo_query(spec, filters, [{"$project": fields}],
+                                   [[alias_for(n), s, mongo_kind(s_type, t_type, snow) if s else None]
+                                    for s, s_type, _, t_type, n in pairs])
+    else:
+        source_items = [side_item(s, alias_for(n), s_type, source_rules, MISSING_IN_SOURCE, n in case_insensitive,
+                                  source_kind(s_type, t_type, source_rules, snow))
+                        for s, s_type, _, t_type, n in pairs]
+        source_query = _select(source_items, source_ref(spec, source_rules), filters.source_parts(), placeholders=True)
     entry = {
         "source_table_name": spec.table,
         "source": spec.source_type,
         **({"source_database": spec.source_database} if spec.source_database else {}),
         **({"source_schema": spec.yaml_source_schema} if spec.yaml_source_schema else {}),
         "sourcecolumn": key,
-        "sourcequery": _select(source_items, source_ref(spec, source_rules), filters.source_parts(), placeholders=True),  # CHANGE: YAML generation (16/11/2026). {env} allowed
+        "sourcequery": source_query,  # CHANGE: YAML generation (16/11/2026). {env} allowed
         "target_table_name": spec.target_table,
         "target": spec.target_type,
         "target_database": spec.target_database,
@@ -458,7 +518,9 @@ def build_count_entry(spec: TableSpec, filters: Filters) -> dict:
         "source": spec.source_type,
         **({"source_database": spec.source_database} if spec.source_database else {}),
         **({"source_schema": spec.yaml_source_schema} if spec.yaml_source_schema else {}),
-        "sourcequery": _checked(source_sql + (f" WHERE {source_where}" if source_where else "") + ";", placeholders=True),  # CHANGE: YAML generation (16/11/2026). {env} allowed
+        "sourcequery": (mongo_query(spec, filters, [{"$count": "source_row_count"}])   # CHANGE: YAML generation (30/12/2026). MongoDB
+                        if source_rules.get("document_store") else
+                        _checked(source_sql + (f" WHERE {source_where}" if source_where else "") + ";", placeholders=True)),  # CHANGE: YAML generation (16/11/2026). {env} allowed
         "target_table_name": spec.target_table,
         "target": spec.target_type,
         "target_database": spec.target_database,
@@ -471,7 +533,10 @@ def plain_text_columns(pairs, source_rules) -> list:
     """Columns with no format rule. They are compared as plain text, and may FAIL on formatting alone.
 
     A refused type is not listed: comparability_problems() refuses its table, so it is never compared as text.
+    MongoDB (document_store): db/mongodb.py formats every kind, so only a field of mixed types is listed. CHANGE: 30/12/2026.
     """
+    if source_rules.get("document_store"):
+        return [f"{s} ({s_type})" for s, s_type, t, _, _ in pairs if s and t and s_type == "mixed"]
     return [f"{source} ({source_type})" for source, source_type, target, _, _ in pairs
             if source and target and kind_of(source_type, source_rules) == "other"
             and normalize_type(source_type) not in source_rules["refused_types"]]
@@ -826,4 +891,25 @@ if __name__ == "__main__":
         assert statuses == {spec.table: "UPDATED"}, statuses
         assert generated_tables(tmp, "bronze_postgres_edge", "DEV_EDGE_BRONZE", "edge") == {spec.table}
         assert generated_tables(tmp, "bronze_postgres_edge", "DEV_EDGE_BRONZE", "sales") == set()
+    # MongoDB: camelCase fields match snake_case columns; the source query is a pipeline db/mongodb.py reads.
+    mongo = RULES["mongo_websites"]
+    rec = reconcile([("_id", "objectId"), ("companyId", "string"), ("__v", "long"), ("rate", "double"), ("extra", "string")],
+                    [("_ID", "TEXT"), ("COMPANY_ID", "TEXT"), ("_V", "NUMBER"), ("RATE", "FLOAT"), ("_FIVETRAN_SYNCED", "TIMESTAMP_TZ")],
+                    set(), {"_fivetran_synced"}, mongo)
+    assert [p[4] for p in rec.pairs] == ["_id", "company_id", "_v", "rate", "extra"], rec.pairs
+    mspec = TableSpec("mongo_websites", "voyager", "siteStyles", "{env}_WEBSITES_MONGO_BRONZE", "VOYAGER_STG_VOYAGER",
+                      source_database="voyager", target_table_name="SITE_STYLES")
+    window, _, missing = incremental_window(rec.pairs, "updatedAt", mongo)
+    assert sorted(missing) == ["source", "target"], missing
+    m = build_data_entry(mspec, rec.pairs, ["_id"], Filters(target_active="_FIVETRAN_DELETED = FALSE", source_window=window))
+    q = json.loads(m["sourcequery"].replace(":start_time", '"a"').replace(":end_time", '"b"'))
+    assert q["collection"] == "siteStyles" and q["pipeline"][0]["$match"]["updatedAt"]["$gte"] == {"$date": "a"}, q
+    assert q["columns"][3] == ["rate", "rate", "float"] and q["columns"][2] == ["_v", "__v", "integer"], q["columns"]
+    assert 'TO_VARCHAR("_V")' in m["targetquery"], m["targetquery"]
+    assert mongo_kind("string", "NUMBER", RULES["snowflake"]) == "number_text"
+    both = reconcile([("_id", "objectId"), ("id", "string")], [("_ID", "TEXT"), ("TITLE", "TEXT")], set(), set(), mongo)
+    assert [(p[0], p[2]) for p in both.pairs] == [("_id", "_ID"), ("id", None), (None, "TITLE")] and not both.problems, both.pairs
+    assert '"SITE_STYLES"' in m["targetquery"] and m["sourcecolumn"] == "_id"
+    c = json.loads(build_count_entry(mspec, Filters())["sourcequery"])
+    assert c["pipeline"] == [{"$count": "source_row_count"}], c
     print("yaml_builder self-check passed")

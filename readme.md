@@ -235,7 +235,7 @@ output/<layer>/validation_<run_id>/                       (reports/sanity: outpu
 
 - `run_id` format: `YYYYMMDD_HHMMSS_ffffff`.
 - Mismatch sheets are capped at **2,000 rows** each; the true counts are in the summary (`missing_in_source`, `missing_in_target`, `mismatch_count`) and `column_counts`.
-- Summary columns include `status` (`PASS`/`FAIL`), `source_count`, `target_count`, timings and `error_message` (full traceback when a query/config error occurred).
+- Summary columns include `status` (`PASS`/`FAIL`/`NO DATA`/`NO CHANGE`; `NO CHANGE` = incremental run with no new Fivetran sync since the last passed run), `source_count`, `target_count`, timings and `error_message` (full traceback when a query/config error occurred).
 
 ---
 
