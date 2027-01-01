@@ -120,7 +120,8 @@ LAYERS = {"bronze_postgres_edge": "postgres", "bronze_mssql_sitelink": "mssql", 
           "bronze_mysql_crm": "mysql_crm",
           "bronze_mysql_ess": "mysql_ess", "bronze_mysql_marketplace": "mysql_marketplace",
           "bronze_newbook_common": "newbook_common", "bronze_newbook_corporation": "newbook_corporation",
-          "bronze_newbook_instances": "newbook_instances", "bronze_newbook_login": "newbook_login", "bronze_postgres_websites":"postgres_websites"}
+          "bronze_newbook_instances": "newbook_instances", "bronze_newbook_login": "newbook_login", "bronze_postgres_websites":"postgres_websites",
+          "bronze_mongo_websites": "mongo_websites"}  # CHANGE: YAML generation (30/12/2026). Websites MongoDB
 # ponytail: one layer per engine key. A second application on the same engine gets its own RULES alias (as mysql_crm does).
 LAYER_OF = {engine: layer for layer, engine in LAYERS.items()}
 
@@ -168,7 +169,8 @@ SCHEMA_SHEETS = {"mssql": "MSSQL schema mapping", "mssql_molo": "MSSQL schema ma
                  "mysql_crm": "MySQL schema mapping", "mysql_ess": "MySQL schema mapping",
                  "mysql_marketplace": "MySQL schema mapping",
                  "newbook_common": "Newbook schema mapping", "newbook_corporation": "Newbook schema mapping",
-                 "newbook_instances": "Newbook schema mapping", "newbook_login": "Newbook schema mapping","postgres_websites": "Postgres schema mapping"}
+                 "newbook_instances": "Newbook schema mapping", "newbook_login": "Newbook schema mapping","postgres_websites": "Postgres schema mapping",
+                 "mongo_websites": "MongoDB schema mapping"}  # CHANGE: YAML generation (30/12/2026). Mongo $type names
 MAPPING_HEADERS = ["source_data_type", "target_data_type"]          # required; precision_check and notes are optional
 PRECISION_CHECKS = ("datetime", "numeric", "character")
 

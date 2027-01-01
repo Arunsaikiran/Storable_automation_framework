@@ -151,7 +151,9 @@ def generate(args, source_db, target_db, config_dir, table_rules, log, stamp, fi
     prefix = f"{args.target_database}." if target_type == "snowflake" else ""
     # CHANGE: YAML generation. A Snowflake source (Newbook) reads its catalogue through its own database, not the connection's default
     # (DEV_EDGE_BRONZE in creds), which would list no Newbook table. Rules flag catalogue_prefix.
-    source_prefix = f"{args.source_database_live}." if source.get("catalogue_prefix") else ""
+    # CHANGE: YAML generation (31/12/2026). SQL Server too: [db]. so the creds database can stay on any one market database.
+    sq = source["quote"] if source["quote"][0] == "[" else ("", "")
+    source_prefix = f"{sq[0]}{args.source_database_live}{sq[1]}." if source.get("catalogue_prefix") and args.source_database_live else ""
     layer = filter_files.LAYER_OF[args.source_type]  # CHANGE: YAML generation . Layer from filter_files.LAYERS
     want_data = args.data_validation == "yes"
     want_count = args.count_validation == "yes"
@@ -258,7 +260,9 @@ def generate(args, source_db, target_db, config_dir, table_rules, log, stamp, fi
                     log.error("%s: schema YAML not written: %s", table, reason)
                     results.append((table, "schema_validation", "FAILED", f"{reason}; nothing was changed"))
                 else:
-                    schema_entries[table] = {}
+                    # CHANGE: YAML generation (30/12/2026). A target named otherwise (Mongo siteStyles -> SITE_STYLES) is written.
+                    schema_entries[table] = ({} if spec.target_table.upper() == table.upper()
+                                             else {"target_table_name": spec.target_table})
 
             # CHANGE: YAML generation (07/12/2026). incremental_load_type full (incremental_columns[table] is None): no window,
             # the whole table is compared; the validators then run it as a historical query (no :start_time).

@@ -6,6 +6,7 @@ from db.athena import Athena
 from db.snowflake import Snowflake
 from db.redshift import Redshift
 from db.mysql import Mysql  
+from db.mongodb import MongoDB  # CHANGE: YAML generation (30/12/2026). Websites MongoDB connector.
 #Reading creds yaml
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -78,6 +79,11 @@ def get_database(db_type,BASE_DIR,env):
     elif db_type in ("mysql_crm", "mysql_ess", "mysql_marketplace"):
         mysql = file[db_type]
         db = Mysql(host=mysql['host'], port=mysql['port'], database=mysql['database'], user=mysql['user'], password=mysql['password'])
+
+    # CHANGE: YAML generation (30/12/2026). Websites MongoDB (--layer_type bronze_mongo_websites): uri and database (creds/example.yaml).
+    elif db_type == "mongo_websites":
+        mongo = file[db_type]
+        db = MongoDB(uri=mongo['uri'], database=mongo['database'])
 
     else:
         raise ValueError(f"Unsupported database: {db_type}")

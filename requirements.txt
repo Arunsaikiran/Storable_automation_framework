@@ -11,3 +11,5 @@ openpyxl
 # CHANGE: YAML generation. MySQL connector for bronze_mysql (db/mysql.py).
 pymysql
 certifi==2026.7.22
+# CHANGE: YAML generation (30/12/2026). MongoDB connector for bronze_mongo_websites (db/mongodb.py).
+pymongo
